@@ -7,11 +7,14 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
+import 'core/music_sources/bundled_music_sources.dart';
 import 'core/services/app_logger.dart';
 import 'core/debug/debug_paint_guard.dart';
 import 'core/storage/settings_store.dart';
+import 'core/storage/wy_cookie_store.dart';
 import 'features/player/player_audio_handler.dart';
 import 'features/player/music_home_widget_service.dart';
+import 'router.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -54,9 +57,20 @@ Future<void> _startApp() async {
       playerAudioHandlerProvider.overrideWithValue(audioHandler),
     ],
   );
+  // Load the NetEase session before the first web request: the playlist and
+  // leaderboard SDKs are static and read it from [WySession].
+  await container.read(wyCookieProvider.future);
+  // Install the music sources that ship with the APK before the first frame,
+  // so a fresh install can play without importing a script by hand.
+  await seedBundledMusicSources(container);
   // The media-service engine can start without an Activity or a rendered
   // frame. Install widget controls before runApp, using the same providers.
   await container.read(musicHomeWidgetProvider).initialize();
+  // Must run before [appRouter] is first touched: the router is built lazily
+  // with this location as its starting route.
+  configureStartupLocation(
+    readOpenPlayerOnStartupPreference(prefs) ? '/player' : '/',
+  );
   runApp(
     UncontrolledProviderScope(
       container: container,

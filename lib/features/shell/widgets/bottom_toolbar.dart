@@ -408,15 +408,19 @@ class _MainToolbar extends ConsumerWidget {
                 ),
               ),
               ToolbarAction(
-                tooltip: '播放页',
-                label: '播放',
-                icon: Icons.graphic_eq_rounded,
-                selected: location == '/player',
-                animatedPlayback: playerPlaying,
+                tooltip: '每日30首',
+                label: '每日',
+                icon: Icons.auto_awesome_rounded,
+                selected: isDailyLocation(location),
                 width: actionWidth,
                 height: actionHeight,
-                onPressed: () =>
-                    navigateShellTo(context, routeLocation, '/player'),
+                onPressed: () => navigateToShellTab(
+                  context,
+                  ref,
+                  location,
+                  routeLocation,
+                  '/daily',
+                ),
               ),
               ToolbarAction(
                 tooltip: '设置',
@@ -433,6 +437,19 @@ class _MainToolbar extends ConsumerWidget {
                   routeLocation,
                   '/settings',
                 ),
+              ),
+              // 播放 has no pill in the floating dock, but this in-page toolbar
+              // still shows it last so the slot order matches the indices.
+              ToolbarAction(
+                tooltip: '播放页',
+                label: '播放',
+                icon: Icons.graphic_eq_rounded,
+                selected: location == '/player',
+                animatedPlayback: playerPlaying,
+                width: actionWidth,
+                height: actionHeight,
+                onPressed: () =>
+                    navigateShellTo(context, routeLocation, '/player'),
               ),
             ],
           ),

@@ -498,6 +498,58 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('playback queue opens centered on a car viewport', (
+    tester,
+  ) async {
+    await _usePhoneViewport(tester, size: const Size(1080, 608));
+    final prefs = await _prefsWith(const []);
+    final audioHandler = PlayerAudioHandler();
+    final router = createAppRouter(initialLocation: '/player');
+    addTearDown(() {
+      router.dispose();
+      unawaited(audioHandler.disposeHandler());
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          playerAudioHandlerProvider.overrideWithValue(audioHandler),
+          playerControllerProvider.overrideWith(_TestPlayerController.new),
+        ],
+        child: MaterialApp.router(
+          builder: buildPrismTestEnvironment,
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            useMaterial3: true,
+            colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+          ),
+          routerConfig: router,
+        ),
+      ),
+    );
+    await _pumpUi(tester);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(PlayerPage)),
+    );
+    final controller =
+        container.read(playerControllerProvider.notifier)
+            as _TestPlayerController;
+    controller.seedPlayingQueue(count: 30, currentIndex: 20);
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('播放列表，共 30 首'));
+    await _pumpUi(tester);
+
+    final list = find.byKey(const ValueKey('playback-queue-list'));
+    final current = find.byKey(const ValueKey('playback-queue-entry-20'));
+    expect(list, findsOneWidget);
+    expect(current, findsOneWidget);
+    expect(tester.getCenter(current).dy, closeTo(tester.getCenter(list).dy, 1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('player applies dark backdrop and dark-theme foreground', (
     tester,
   ) async {

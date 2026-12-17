@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../theme/app_motion.dart';
 import '../player_controller.dart';
 import 'playback_queue_sheet.dart';
+import 'player_like_button.dart';
 import 'player_palette.dart';
 import 'player_control_color.dart';
 import 'player_layout.dart';
@@ -196,6 +197,8 @@ class _TransportBarState extends ConsumerState<TransportBar> {
                     enabled: vm.hasTrack,
                     onPressed: () => showPlaybackQueueSheet(context),
                   ),
+                  const SizedBox(width: 2),
+                  PlayerLikeButton(color: ink),
                 ],
               ),
             ],

@@ -49,27 +49,34 @@ void main() {
   late File source;
   late ProviderContainer container;
   late _TestStore store;
+  late SharedPreferences prefs;
   var systemPickerCalls = 0;
   final loadedScripts = <String>[];
+
+  ProviderContainer createContainer({int sdk = 0}) {
+    return ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        storageBrowserServiceProvider.overrideWithValue(const _TestBrowser()),
+        musicSourceStoreProvider.overrideWithValue(store),
+        sourcePickerSdkProvider.overrideWithValue(Future.value(sdk)),
+        scriptFileAccessProvider.overrideWithValue(Future.value(true)),
+      ],
+    );
+  }
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({
       'use_built_in_source_file_picker': true,
     });
-    final prefs = await SharedPreferences.getInstance();
+    prefs = await SharedPreferences.getInstance();
     directory = Directory.systemTemp.createTempSync('source-import-test-');
     source = File('${directory.path}/音源.JS')..writeAsStringSync(_script);
     store = _TestStore(prefs, directory);
     loadedScripts.clear();
     systemPickerCalls = 0;
     FilePicker.platform = FilePickerIO();
-    container = ProviderContainer(
-      overrides: [
-        sharedPreferencesProvider.overrideWithValue(prefs),
-        storageBrowserServiceProvider.overrideWithValue(const _TestBrowser()),
-        musicSourceStoreProvider.overrideWithValue(store),
-      ],
-    );
+    container = createContainer();
     messenger.setMockMethodCallHandler(_browserChannel, (call) async {
       final root = call.method == 'listRoots';
       return [
@@ -133,6 +140,15 @@ void main() {
     await tester.tap(find.text('本地导入'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('继续导入'));
+    await tester.pumpAndSettle();
+    // 生产代码在打开选择器前有多层 await（SDK、权限），用真实事件循环驱动。
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+      if (find.byType(StorageFolderPickerSheet).evaluate().isNotEmpty) break;
+    }
     await tester.pumpAndSettle();
   }
 
@@ -200,30 +216,56 @@ void main() {
   );
 
   testWidgets(
-    'system picker failure is caught and switching to built-in allows retry',
+    'Android 9 forces the built-in browser even when the setting is off',
     (tester) async {
       await container
           .read(settingsProvider.notifier)
           .setUseBuiltInSourceFilePicker(false);
       await openLocalImport(tester);
-      expect(systemPickerCalls, 1);
-      expect(find.byType(StorageFolderPickerSheet), findsNothing);
-      expect(tester.takeException(), isNull);
-      await tester.pump(const Duration(seconds: 4));
+      expect(systemPickerCalls, 0);
+      expect(find.byType(StorageFolderPickerSheet), findsOneWidget);
+      await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
+      expect(systemPickerCalls, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'system picker failure falls back to built-in browser on newer Android',
+    (tester) async {
       await container
           .read(settingsProvider.notifier)
-          .setUseBuiltInSourceFilePicker(true);
-      await tester.tap(find.text('本地导入'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('继续导入'));
-      await tester.pumpAndSettle();
-      expect(find.byType(StorageFolderPickerSheet), findsOneWidget);
+          .setUseBuiltInSourceFilePicker(false);
+      container.dispose();
+      container = createContainer(sdk: 30);
+      await openLocalImport(tester);
       expect(systemPickerCalls, 1);
-      await tester.tap(find.text('取消'));
+      expect(find.byType(StorageFolderPickerSheet), findsOneWidget);
+      await tester.tap(find.text('U盘'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('音源.JS'));
+      for (var attempt = 0; attempt < 100; attempt++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+        if (container
+            .read(musicSourceControllerProvider)
+            .requireValue
+            .enabledIds
+            .isNotEmpty) {
+          break;
+        }
+      }
+      await tester.pumpAndSettle();
+      final state = container.read(musicSourceControllerProvider).requireValue;
+      expect(state.records.single.name, '车机导入测试');
+      expect(loadedScripts, [_script]);
+      expect(systemPickerCalls, 1);
       await tester.pump(const Duration(seconds: 4));
       await tester.pumpAndSettle();
-      expect(find.byType(StorageFolderPickerSheet), findsNothing);
+      expect(tester.takeException(), isNull);
     },
   );
 }

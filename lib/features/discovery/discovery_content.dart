@@ -46,6 +46,9 @@ class _DiscoverySourcePage extends ConsumerWidget {
       onRefresh: () async {
         ref.invalidate(featuredPlaylistsProvider(source));
         ref.invalidate(leaderboardBoardsProvider(source));
+        // Boards alone are not enough: each card owns its own preview future,
+        // and a failed one stays failed until it is re-read.
+        ref.invalidate(leaderboardPreviewProvider);
         await Future.wait([
           ref.read(featuredPlaylistsProvider(source).future),
           ref.read(leaderboardBoardsProvider(source).future),

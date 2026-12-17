@@ -22,7 +22,17 @@ const double toolbarIconSize = 22;
 const double toolbarWideIconSize = 25;
 const double toolbarIconExtent = 24;
 const double toolbarWideIconExtent = 28;
-const int toolbarActionCount = 4;
+/// Bottom navigation slots, in dock order: 发现 / 歌曲 / 每日 / 设置.
+///
+/// 播放 keeps its own slot (4) because the legacy in-page toolbar still draws
+/// it; the floating dock has no 播放 pill and maps that slot onto 每日 so the
+/// sliding indicator never lands off the end of the capsule.
+const int discoveryTabIndex = 0;
+const int songsTabIndex = 1;
+const int dailyTabIndex = 2;
+const int settingsTabIndex = 3;
+const int playerTabIndex = 4;
+const int toolbarActionCount = 5;
 const double toolbarProgressStrokeWidth = 2.4;
 const double toolbarMinimumBottomInset = 10;
 const double toolbarDefaultTravelExtent = 68;
@@ -86,15 +96,16 @@ double toolbarOpacityFor(double reveal) {
 }
 
 int toolbarIndexFor(String location) {
-  if (isDiscoveryLocation(location)) return 0;
+  if (isDiscoveryLocation(location)) return discoveryTabIndex;
+  if (isDailyLocation(location)) return dailyTabIndex;
   if (isSongsLibraryLocation(location) ||
       location == '/downloads' ||
       isPlaylistLocation(location)) {
-    return 1;
+    return songsTabIndex;
   }
-  if (location.startsWith('/settings') || location == '/debug') return 3;
-  return switch (location) {
-    '/player' => 2,
-    _ => 0,
-  };
+  if (location.startsWith('/settings') || location == '/debug') {
+    return settingsTabIndex;
+  }
+  if (location == '/player') return playerTabIndex;
+  return discoveryTabIndex;
 }

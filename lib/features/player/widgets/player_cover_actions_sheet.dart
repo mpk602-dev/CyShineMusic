@@ -13,6 +13,7 @@ import '../../playlists/playlist_store.dart';
 import '../../search/widgets/quality_picker_sheet.dart';
 import '../../settings/widgets/player_appearance_settings.dart';
 import '../player_controller.dart';
+import 'desktop_lyric_settings_sheet.dart';
 import 'player_quality_sheet.dart';
 
 Future<void> showPlayerCoverActionsSheet(
@@ -93,6 +94,20 @@ class _PlayerCoverActionsSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final miniLyrics = ref.watch(
       settingsProvider.select((settings) => settings.showMiniLyrics),
+    );
+    final lyricMotion = ref.watch(
+      settingsProvider.select((settings) => settings.lyricMotionAlwaysOn),
+    );
+    final desktopLyricSettings = ref.watch(
+      settingsProvider.select((settings) => settings.desktopLyricSettings),
+    );
+    final colorState = ref.watch(
+      settingsProvider.select(
+        (settings) => (
+          active: settings.activeLyricColorIndex,
+          idle: settings.idleLyricColorIndex,
+        ),
+      ),
     );
     final player = ref.watch(
       playerControllerProvider.select(
@@ -263,9 +278,194 @@ class _PlayerCoverActionsSheet extends ConsumerWidget {
                   ),
                 ),
               ),
+              prism.DecorationListItem(
+                key: const ValueKey('player-cover-action-lyric-motion'),
+                title: const Text('歌词动画'),
+                onPressed: () => unawaited(
+                  ref
+                      .read(settingsProvider.notifier)
+                      .setLyricMotionAlwaysOn(!lyricMotion),
+                ),
+                trailing: prism.Switch(
+                  key: const ValueKey(
+                    'player-cover-action-lyric-motion-switch',
+                  ),
+                  value: lyricMotion,
+                  onChanged: (value) => unawaited(
+                    ref
+                        .read(settingsProvider.notifier)
+                        .setLyricMotionAlwaysOn(value),
+                  ),
+                ),
+              ),
             ]),
+            const SizedBox(height: 24),
+            prism.generateGroup([
+              prism.DecorationListItem(
+                key: const ValueKey('player-cover-action-desktop-lyric'),
+                title: const Text('桌面歌词'),
+                onPressed: () => unawaited(
+                  ref
+                      .read(settingsProvider.notifier)
+                      .updateDesktopLyricSettings(
+                        (settings) =>
+                            settings.copyWith(enabled: !settings.enabled),
+                      ),
+                ),
+                trailing: prism.Switch(
+                  key: const ValueKey(
+                    'player-cover-action-desktop-lyric-switch',
+                  ),
+                  value: desktopLyricSettings.enabled,
+                  onChanged: (value) => unawaited(
+                    ref
+                        .read(settingsProvider.notifier)
+                        .updateDesktopLyricSettings(
+                          (settings) => settings.copyWith(enabled: value),
+                        ),
+                  ),
+                ),
+              ),
+              prism.DecorationListItem(
+                key: const ValueKey(
+                  'player-cover-action-desktop-lyric-settings',
+                ),
+                title: const Text('桌面歌词设置'),
+                trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+                onPressed: () =>
+                    unawaited(showDesktopLyricSettingsSheet(context, ref)),
+              ),
+            ]),
+            const SizedBox(height: 20),
+            _LyricColorPicker(
+              label: '正在播放',
+              selectedIndex: colorState.active,
+              onSelected: (index) => unawaited(
+                ref
+                    .read(settingsProvider.notifier)
+                    .setLyricColors(
+                      activeIndex: index,
+                      idleIndex: colorState.idle,
+                    ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            _LyricColorPicker(
+              label: '未播放',
+              selectedIndex: colorState.idle,
+              onSelected: (index) => unawaited(
+                ref
+                    .read(settingsProvider.notifier)
+                    .setLyricColors(
+                      activeIndex: colorState.active,
+                      idleIndex: index,
+                    ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            prism.ListFooter(text: '歌词颜色同时应用于迷你歌词与歌词页，未选择时跟随封面配色。'),
+            const SizedBox(height: 8),
             prism.ListFooter(text: wide ? '仅在手机播放封面页显示。' : '在封面页显示三行歌词。'),
+            const SizedBox(height: 8),
+            prism.ListFooter(
+              text: lyricMotion
+                  ? '歌词动画已忽略系统动画设置，车机关闭动画时依然播放。'
+                  : '歌词动画跟随系统设置，车机关闭动画时歌词为瞬时切换。',
+            ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 一排 11 色圆点，用于选择正在播放 / 未播放的歌词颜色。
+/// [selectedIndex] 为 null 时表示跟随默认（无选中圈）。
+class _LyricColorPicker extends StatelessWidget {
+  const _LyricColorPicker({
+    required this.label,
+    required this.selectedIndex,
+    required this.onSelected,
+  });
+
+  final String label;
+  final int? selectedIndex;
+  final ValueChanged<int?> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = prism.Theme.of(context).colorScheme;
+    final onSurface = scheme.onSurface;
+    final onSurfaceVariant = scheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                label,
+                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+              ),
+              const Spacer(),
+              if (selectedIndex != null)
+                TextButton(
+                  onPressed: () => onSelected(null),
+                  child: const Text('跟随默认'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var i = 0; i < kLyricColorPalette.length; i++)
+                _colorDot(i, onSurface, onSurfaceVariant),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _colorDot(int index, Color onSurface, Color onSurfaceVariant) {
+    final selected = selectedIndex == index;
+    final color = kLyricColorPalette[index];
+    final name = kLyricColorNames[index];
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: name,
+      child: GestureDetector(
+        onTap: () => onSelected(index),
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: selected ? onSurface : Colors.transparent,
+              width: 2,
+            ),
+          ),
+          child: Center(
+            child: Container(
+              width: 24,
+              height: 24,
+              decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+                border: index == 8
+                    ? Border.all(
+                        color: onSurfaceVariant.withValues(alpha: 0.5),
+                        width: 1,
+                      )
+                    : null,
+              ),
+            ),
+          ),
         ),
       ),
     );

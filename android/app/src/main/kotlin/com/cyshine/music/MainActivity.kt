@@ -17,6 +17,7 @@ import android.os.PowerManager
 import android.os.storage.StorageManager
 import android.os.storage.StorageVolume
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.view.Display
 import android.view.Surface
 import android.view.SurfaceView
@@ -46,6 +47,7 @@ class MainActivity : AudioServiceActivity() {
     private val nativeTaggerChannel = "cy_shine_music/native_tagger"
     private val appTaskChannel = "cy_shine_music/app_task"
     private val storageBrowserChannel = "cy_shine_music/storage_browser"
+    private val desktopLyricChannel = "cy_shine_music/desktop_lyric"
     private var incomingAudioChannel: MethodChannel? = null
     private var pendingAudioUri: Uri? = null
     private var displayListener: DisplayManager.DisplayListener? = null
@@ -77,9 +79,18 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onResume() {
         super.onResume()
+        DesktopLyricOverlay.setAppForeground(true)
         applyEdgeToEdgeSystemBars()
         applyHighestRefreshRate()
         window.decorView.post { screenCorners?.refresh() }
+    }
+
+    override fun onPause() {
+        // Foreground signal for the floating lyric: hide it while the app is
+        // open, restore it when the user returns to the home screen / another
+        // app. The Activity callback is reliable even when Dart is suspended.
+        DesktopLyricOverlay.setAppForeground(false)
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -94,6 +105,10 @@ class MainActivity : AudioServiceActivity() {
         screenCorners?.dispose()
         screenCorners = null
         unregisterDisplayListener()
+        // Do NOT dispose the floating lyric here: the overlay is owned by the
+        // application context and must survive Activity recreation. The Dart
+        // controller re-sends show() on process restart, and the OS removes
+        // the window when the process actually dies.
         super.onDestroy()
     }
 
@@ -306,6 +321,83 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+        registerDesktopLyricChannel(flutterEngine)
+    }
+
+    private fun registerDesktopLyricChannel(flutterEngine: FlutterEngine) {
+        DesktopLyricOverlay.attach(applicationContext)
+        val channel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            desktopLyricChannel,
+        )
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "hasPermission" -> result.success(DesktopLyricOverlay.hasPermission())
+                "requestPermission" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                        try {
+                            startActivity(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:$packageName"),
+                                ),
+                            )
+                            result.success(true)
+                        } catch (error: Exception) {
+                            result.error("OVERLAY_SETTINGS_FAILED", error.message, null)
+                        }
+                    } else {
+                        result.success(true)
+                    }
+                }
+                "show" -> {
+                    val config = call.argument<Map<String, Any>>("config")
+                    @Suppress("UNCHECKED_CAST")
+                    val lyricLines = call.argument<List<Map<String, Any>>>("lines")
+                    val position = (call.argument<Number>("position")?.toLong()) ?: 0L
+                    val playing = call.argument<Boolean>("playing") == true
+                    try {
+                        DesktopLyricOverlay.show(config, lyricLines, position, playing)
+                        result.success(DesktopLyricOverlay.isShowing())
+                    } catch (error: Exception) {
+                        result.error("OVERLAY_SHOW_FAILED", error.message, error.toString())
+                    }
+                }
+                "hide" -> {
+                    DesktopLyricOverlay.hide()
+                    result.success(true)
+                }
+                "isShowing" -> result.success(DesktopLyricOverlay.isShowing())
+                "setLyrics" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val lyricLines = call.argument<List<Map<String, Any>>>("lines")
+                    DesktopLyricOverlay.setLyrics(lyricLines)
+                    result.success(true)
+                }
+                "setPlaying" -> {
+                    DesktopLyricOverlay.setPlaying(
+                        (call.argument<Number>("position")?.toLong()) ?: 0L,
+                        call.argument<Boolean>("playing") == true,
+                    )
+                    result.success(true)
+                }
+                "pause" -> {
+                    DesktopLyricOverlay.pause()
+                    result.success(true)
+                }
+                "updateConfig" -> {
+                    DesktopLyricOverlay.updateConfig(call.argument<Map<String, Any>>("config"))
+                    result.success(true)
+                }
+                "getPosition" -> {
+                    result.success(mapOf("x" to 8, "y" to 62))
+                }
+                else -> result.notImplemented()
+            }
+        }
+        DesktopLyricOverlay.onPositionChanged = { x, y ->
+            channel.invokeMethod("onPositionChanged", mapOf("x" to x, "y" to y))
+        }
     }
 
     /**

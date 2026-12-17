@@ -193,22 +193,58 @@ class _PlaybackQueueListState extends State<_PlaybackQueueList> {
   ScrollController? _scrollController;
   bool _ownsController = false;
 
+  /// Viewport the list was last centred for. The sheet animates open, so the
+  /// first height can be smaller than the settled one; re-centring whenever it
+  /// changes is what keeps the current track on screen once the sheet is up.
+  double? _centeredViewport;
+
+  /// Set as soon as the user drags, so a late re-centre never yanks the list
+  /// away from where they put it.
+  bool _userScrolled = false;
+
   @override
   void dispose() {
     if (_ownsController) _scrollController?.dispose();
     super.dispose();
   }
 
+  double _currentIndex() =>
+      widget.queueIndex >= 0 && widget.queueIndex < widget.queue.length
+      ? widget.queueIndex.toDouble()
+      : 0;
+
   double _initialScrollOffset(double viewportHeight) {
-    final currentIndex =
-        widget.queueIndex >= 0 && widget.queueIndex < widget.queue.length
-        ? widget.queueIndex
-        : 0;
     final currentItemCenter =
         _queueListTopPadding +
-        currentIndex * _queueItemExtent +
+        _currentIndex() * _queueItemExtent +
         _queueEntryHeight / 2;
     return math.max(0, currentItemCenter - viewportHeight / 2);
+  }
+
+  void _centerOnCurrent(double viewportHeight) {
+    if (_userScrolled || !viewportHeight.isFinite || viewportHeight <= 0) return;
+    final previous = _centeredViewport;
+    if (previous != null && (previous - viewportHeight).abs() < 0.5) return;
+    _centeredViewport = viewportHeight;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final controller = _scrollController;
+      if (!mounted || controller == null || !controller.hasClients) return;
+      final target = _initialScrollOffset(
+        viewportHeight,
+      ).clamp(0.0, controller.position.maxScrollExtent);
+      if ((controller.offset - target).abs() > 0.5) controller.jumpTo(target);
+    });
+  }
+
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      _userScrolled = true;
+    } else if (notification is ScrollUpdateNotification &&
+        notification.dragDetails != null) {
+      _userScrolled = true;
+    }
+    return false;
   }
 
   @override
@@ -219,56 +255,49 @@ class _PlaybackQueueListState extends State<_PlaybackQueueList> {
           final inherited = PrimaryScrollController.maybeOf(context);
           _ownsController = inherited == null;
           _scrollController = inherited ?? ScrollController();
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            final controller = _scrollController;
-            if (!mounted || controller == null || !controller.hasClients) {
-              return;
-            }
-            controller.jumpTo(
-              _initialScrollOffset(
-                constraints.maxHeight,
-              ).clamp(0.0, controller.position.maxScrollExtent),
-            );
-          });
         }
-        return SlidableAutoCloseBehavior(
-          child: ListView.builder(
-            key: const ValueKey('playback-queue-list'),
-            controller: _scrollController,
-            padding: const EdgeInsets.fromLTRB(
-              14,
-              _queueListTopPadding,
-              14,
-              18,
-            ),
-            itemCount: widget.queue.length,
-            itemExtent: _queueItemExtent,
-            findChildIndexCallback: (key) {
-              final entry = (key as ValueKey<DownloadHistoryEntry>).value;
-              final index = widget.queue.indexOf(entry);
-              return index < 0 ? null : index;
-            },
-            itemBuilder: (context, index) {
-              final entry = widget.queue[index];
-              final active = index == widget.queueIndex;
-              return Padding(
-                key: ValueKey(entry),
-                padding: const EdgeInsets.only(bottom: _queueEntrySpacing),
-                child: _PlaybackQueueSwipeRow(
-                  onRemove: active && widget.loading
-                      ? null
-                      : () => widget.onRemove(entry),
-                  child: _PlaybackQueueEntryTile(
-                    key: ValueKey('playback-queue-entry-$index'),
-                    entry: entry,
-                    active: active,
-                    playing: active && widget.playing,
-                    currentTrack: active ? widget.track : null,
-                    onTap: () => widget.onSelect(index),
+        _centerOnCurrent(constraints.maxHeight);
+        return NotificationListener<ScrollNotification>(
+          onNotification: _handleScrollNotification,
+          child: SlidableAutoCloseBehavior(
+            child: ListView.builder(
+              key: const ValueKey('playback-queue-list'),
+              controller: _scrollController,
+              padding: const EdgeInsets.fromLTRB(
+                14,
+                _queueListTopPadding,
+                14,
+                18,
+              ),
+              itemCount: widget.queue.length,
+              itemExtent: _queueItemExtent,
+              findChildIndexCallback: (key) {
+                final entry = (key as ValueKey<DownloadHistoryEntry>).value;
+                final index = widget.queue.indexOf(entry);
+                return index < 0 ? null : index;
+              },
+              itemBuilder: (context, index) {
+                final entry = widget.queue[index];
+                final active = index == widget.queueIndex;
+                return Padding(
+                  key: ValueKey(entry),
+                  padding: const EdgeInsets.only(bottom: _queueEntrySpacing),
+                  child: _PlaybackQueueSwipeRow(
+                    onRemove: active && widget.loading
+                        ? null
+                        : () => widget.onRemove(entry),
+                    child: _PlaybackQueueEntryTile(
+                      key: ValueKey('playback-queue-entry-$index'),
+                      entry: entry,
+                      active: active,
+                      playing: active && widget.playing,
+                      currentTrack: active ? widget.track : null,
+                      onTap: () => widget.onSelect(index),
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         );
       },

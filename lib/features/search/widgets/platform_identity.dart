@@ -30,32 +30,33 @@ extension MusicSourceBrand on MusicSource {
 }
 
 class MusicPlatformIcon extends StatelessWidget {
-  const MusicPlatformIcon({super.key, required this.source});
+  const MusicPlatformIcon({super.key, required this.source, this.size = 20});
 
   final MusicSource source;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
     if (source == MusicSource.all) {
       return Icon(
         Icons.public_rounded,
-        size: 20,
+        size: size,
         color: Theme.of(context).colorScheme.onSurfaceVariant,
       );
     }
     if (source == MusicSource.am) {
       return Icon(
         Icons.apple,
-        size: 20,
+        size: size,
         color: Theme.of(context).colorScheme.onSurface,
       );
     }
     return ClipRRect(
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: BorderRadius.circular(size * 0.2),
       child: Image.asset(
         'assets/platform_icons/${source.code}.png',
-        width: 20,
-        height: 20,
+        width: size,
+        height: size,
         fit: BoxFit.contain,
         excludeFromSemantics: true,
       ),

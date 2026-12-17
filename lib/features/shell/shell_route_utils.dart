@@ -23,6 +23,7 @@ bool isImmersivePlaylistDetailLocation(String location) {
       location.startsWith('/discover/leaderboards/') &&
       location.split('/').length > 4;
   return isPlaylistDetailLocation(location) ||
+      isDailyLocation(location) ||
       location.startsWith('/discover/playlists/') ||
       location.startsWith('/discover/artists/') ||
       location.startsWith('/discover/albums/') ||
@@ -31,6 +32,9 @@ bool isImmersivePlaylistDetailLocation(String location) {
 
 bool isDiscoveryLocation(String location) =>
     location == '/' || location.startsWith('/discover/');
+
+/// QQ 音乐每日30首：底部导航的第三个胶囊，内容复用榜单详情页。
+bool isDailyLocation(String location) => location == '/daily';
 
 bool isSongsLibraryLocation(String location) {
   return location == '/songs' || location == '/songs/search';
@@ -58,12 +62,15 @@ bool isPlayerReturnLocation(String location) {
   if (SettingsSection.fromLocation(path) != null) return true;
   return switch (path) {
     '/' ||
+    '/daily' ||
     '/downloads' ||
     '/songs' ||
     '/songs/search' ||
     '/settings' ||
     '/settings/sources' ||
     '/settings/webdav' ||
+    '/settings/qq' ||
+    '/settings/wy' ||
     '/settings/equalizer' ||
     '/debug' => true,
     _ => false,

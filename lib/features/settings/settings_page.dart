@@ -38,6 +38,9 @@ import 'widgets/apple_music_settings_action.dart';
 import 'widgets/appearance_theme_settings.dart';
 import 'widgets/discovery_source_order_sheet.dart';
 import 'widgets/player_appearance_settings.dart';
+import 'widgets/qq_account_settings_action.dart';
+import 'widgets/wy_account_settings_action.dart';
+import 'widgets/cache_cleaner_action.dart';
 import 'widgets/settings_action.dart';
 import 'widgets/settings_menu.dart';
 import 'widgets/storage_permission_card.dart';
@@ -136,6 +139,8 @@ class SettingsPage extends ConsumerWidget {
                                 trailing: Symbols.chevron_right,
                                 destination: '/settings/sources',
                               ),
+                              const QqAccountSettingsAction(),
+                              const WyAccountSettingsAction(),
                               const AppleMusicSettingsAction(),
                               SettingsSwitchAction(
                                 key: const ValueKey(
@@ -331,6 +336,17 @@ class SettingsPage extends ConsumerWidget {
                                     .read(settingsProvider.notifier)
                                     .setAutoPlayOnStartup(value),
                               ),
+                              SettingsSwitchAction(
+                                key: const ValueKey(
+                                  'open-player-on-startup-setting',
+                                ),
+                                icon: Icons.album_rounded,
+                                title: '启动后直接进入播放页',
+                                value: settings.openPlayerOnStartup,
+                                onChanged: (value) => ref
+                                    .read(settingsProvider.notifier)
+                                    .setOpenPlayerOnStartup(value),
+                              ),
                               const SizedBox(height: 4),
                               SettingsSwitchAction(
                                 key: const ValueKey('groove-shift-setting'),
@@ -493,6 +509,13 @@ class SettingsPage extends ConsumerWidget {
                               ),
                             ],
                           ),
+                        if (section == SettingsSection.downloads) ...[
+                          const SizedBox(height: 24),
+                          SettingsCard(
+                            title: '存储',
+                            children: [const CacheCleanerAction()],
+                          ),
+                        ],
                         if (section == SettingsSection.downloads) ...[
                           const SizedBox(height: 24),
                           SettingsCard(

@@ -3,13 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
+import '../../../core/models/enums.dart';
 import '../../../core/ui/music_action_glyphs.dart';
 import '../../downloads/download_progress.dart';
+import 'player_daily_sheet.dart';
+import '../../search/widgets/platform_identity.dart';
 import '../../shell/player_pull_scope.dart';
 import '../player_controller.dart';
-import '../sleep_timer_controller.dart';
 import 'player_palette.dart';
-import 'player_sleep_timer_sheet.dart';
 import 'track_change_switcher.dart';
 
 class TopChromeRow extends ConsumerWidget {
@@ -84,7 +85,17 @@ class TopChromeRow extends ConsumerWidget {
               ),
             ),
             const SizedBox(width: 12),
-            const _SleepTimerButton(),
+            _DailyShortcutButton(
+              source: MusicSource.tx,
+              onPressed: () =>
+                  showPlayerDailySheet(context, ref, MusicSource.tx),
+            ),
+            const SizedBox(width: 8),
+            _DailyShortcutButton(
+              source: MusicSource.wy,
+              onPressed: () =>
+                  showPlayerDailySheet(context, ref, MusicSource.wy),
+            ),
             const SizedBox(width: 8),
             _ChromeIconButton(
               icon: const GlyphIcon(MusicActionGlyphs.musicLibrary),
@@ -99,21 +110,22 @@ class TopChromeRow extends ConsumerWidget {
   }
 }
 
-class _SleepTimerButton extends ConsumerWidget {
-  const _SleepTimerButton();
+/// One-tap 每日30首 for a platform. It opens a sheet over the player rather
+/// than navigating, so the now-playing screen is never lost. The sleep timer
+/// that used to sit here is still available in Settings.
+class _DailyShortcutButton extends StatelessWidget {
+  const _DailyShortcutButton({required this.source, required this.onPressed});
+
+  final MusicSource source;
+  final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final remaining = ref.watch(sleepTimerProvider);
-    final countdown = remaining == null
-        ? null
-        : formatSleepTimerRemaining(remaining);
+  Widget build(BuildContext context) {
     return _ChromeIconButton(
-      key: const ValueKey('player-sleep-timer-button'),
-      icon: const Icon(Icons.timer_outlined),
-      tooltip: countdown == null ? '定时关闭音乐' : '定时关闭音乐 · 剩余 $countdown',
-      onPressed: () => showPlayerSleepTimerSheet(context, ref),
-      countdown: countdown,
+      key: ValueKey('player-daily-${source.code}'),
+      icon: MusicPlatformIcon(source: source, size: 24),
+      tooltip: '${source.fullName} · 每日30首',
+      onPressed: onPressed,
     );
   }
 }
@@ -125,31 +137,18 @@ class _ChromeIconButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.badge = false,
-    this.countdown,
   });
 
   final Widget icon;
   final String tooltip;
   final VoidCallback onPressed;
   final bool badge;
-  final String? countdown;
 
   @override
   Widget build(BuildContext context) {
     const size = prism.TonalButtonSize.section;
-    final scheme = Theme.of(context).colorScheme;
-    final countdown = this.countdown;
     final Widget content;
-    if (countdown != null) {
-      content = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          icon,
-          const SizedBox(width: 4),
-          ExcludeSemantics(child: Text(countdown)),
-        ],
-      );
-    } else if (badge) {
+    if (badge) {
       content = SizedBox.square(
         dimension: size.button,
         child: Stack(
@@ -182,22 +181,10 @@ class _ChromeIconButton extends StatelessWidget {
         child: prism.IconButton(
           onPressed: onPressed,
           tooltip: tooltip,
-          style: countdown == null
-              ? prism.ButtonStyle.from(
-                  foregroundColor: playerInk(context),
-                  backgroundColor: Colors.white.withValues(alpha: 0.28),
-                )
-              : prism.ButtonStyle.from(
-                  foregroundColor: scheme.onPrimaryContainer,
-                  backgroundColor: scheme.primaryContainer,
-                  iconSize: 18,
-                  fixedSize: Size(double.infinity, size.button),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  textStyle: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+          style: prism.ButtonStyle.from(
+            foregroundColor: playerInk(context),
+            backgroundColor: Colors.white.withValues(alpha: 0.28),
+          ),
           icon: content,
         ),
       ),

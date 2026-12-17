@@ -105,6 +105,7 @@ class _PlaylistManagementPageState
                         ),
                         child: _PlaylistManagementTile(
                           playlist: playlist,
+                          locked: playlist.id == favoritePlaylistId,
                           onOpen: () => context.go(
                             _managementDetailLocation(playlist.id),
                           ),
@@ -310,6 +311,7 @@ class _PlaylistManagementTile extends StatelessWidget {
     required this.onUpdate,
     required this.updating,
     required this.onDelete,
+    this.locked = false,
   });
 
   final LocalPlaylist playlist;
@@ -318,6 +320,9 @@ class _PlaylistManagementTile extends StatelessWidget {
   final VoidCallback? onUpdate;
   final bool updating;
   final VoidCallback onDelete;
+
+  /// 我的收藏 is created and named by the app, so it exposes no rename/delete.
+  final bool locked;
 
   @override
   Widget build(BuildContext context) {
@@ -359,37 +364,38 @@ class _PlaylistManagementTile extends StatelessWidget {
                 ],
               ),
             ),
-            prism.PopupAnchor(
-              targetBuilder: (open) => prism.IconButton(
-                tooltip: '歌单选项',
-                onPressed: open,
-                icon: const glyph.GlyphIcon(prism_glyphs.AppGlyphs.more),
-              ),
-              popupBuilder: (_) => prism.PopupMenu(
-                items: [
-                  if (onUpdate != null)
+            if (!locked)
+              prism.PopupAnchor(
+                targetBuilder: (open) => prism.IconButton(
+                  tooltip: '歌单选项',
+                  onPressed: open,
+                  icon: const glyph.GlyphIcon(prism_glyphs.AppGlyphs.more),
+                ),
+                popupBuilder: (_) => prism.PopupMenu(
+                  items: [
+                    if (onUpdate != null)
+                      prism.PopupMenuItem(
+                        label: updating ? '正在更新' : '更新歌单',
+                        glyph: prism_glyphs.AppGlyphs.refresh,
+                        executeImmediately: true,
+                        onPressed: updating ? null : onUpdate,
+                      ),
                     prism.PopupMenuItem(
-                      label: updating ? '正在更新' : '更新歌单',
-                      glyph: prism_glyphs.AppGlyphs.refresh,
+                      label: '重命名',
+                      glyph: prism_glyphs.AppGlyphs.edit,
                       executeImmediately: true,
-                      onPressed: updating ? null : onUpdate,
+                      onPressed: onRename,
                     ),
-                  prism.PopupMenuItem(
-                    label: '重命名',
-                    glyph: prism_glyphs.AppGlyphs.edit,
-                    executeImmediately: true,
-                    onPressed: onRename,
-                  ),
-                  prism.PopupMenuItem(
-                    label: '删除',
-                    glyph: MusicActionGlyphs.trash,
-                    executeImmediately: true,
-                    onPressed: onDelete,
-                    danger: true,
-                  ),
-                ],
+                    prism.PopupMenuItem(
+                      label: '删除',
+                      glyph: MusicActionGlyphs.trash,
+                      executeImmediately: true,
+                      onPressed: onDelete,
+                      danger: true,
+                    ),
+                  ],
+                ),
               ),
-            ),
           ],
         ),
       ),

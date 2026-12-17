@@ -8,6 +8,8 @@ import '../../../core/storage/settings_store.dart';
 import '../../../theme/app_motion.dart';
 import '../lyric_parser.dart';
 import '../player_controller.dart';
+import 'player_control_color.dart';
+import 'lyric_motion_scope.dart';
 import 'player_layout.dart';
 
 /// Blur applied directly to the previous and next lyric text. Increase this
@@ -51,30 +53,36 @@ class MiniLyricsPanel extends ConsumerWidget {
     if (vm.activeIndex < 0 || vm.lyrics.isEmpty) {
       return const SizedBox.shrink();
     }
+    final activeColor = ref.watch(activeLyricColorProvider);
+    final idleColor = ref.watch(idleLyricColorProvider);
 
-    return Semantics(
-      button: true,
-      label: '打开歌词页面',
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(18),
-        child: Material(
-          key: const ValueKey('player-mini-lyrics-surface'),
-          color: Colors.transparent,
-          child: InkWell(
-            key: const ValueKey('player-mini-lyrics'),
-            onTap: onOpenLyrics,
-            child: SizedBox(
-              height: 84,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: playerProgressTrackInset - _miniLyricBlurBleed,
-                  vertical: 9 - _miniLyricBlurBleed,
-                ),
-                child: SizedBox(
-                  height: _miniLyricViewportExtent,
-                  child: _MiniLyricsScroller(
-                    lyrics: vm.lyrics,
-                    activeIndex: vm.activeIndex,
+    return LyricMotionScope(
+      child: Semantics(
+        button: true,
+        label: '打开歌词页面',
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: Material(
+            key: const ValueKey('player-mini-lyrics-surface'),
+            color: Colors.transparent,
+            child: InkWell(
+              key: const ValueKey('player-mini-lyrics'),
+              onTap: onOpenLyrics,
+              child: SizedBox(
+                height: 84,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: playerProgressTrackInset - _miniLyricBlurBleed,
+                    vertical: 9 - _miniLyricBlurBleed,
+                  ),
+                  child: SizedBox(
+                    height: _miniLyricViewportExtent,
+                    child: _MiniLyricsScroller(
+                      lyrics: vm.lyrics,
+                      activeIndex: vm.activeIndex,
+                      activeColor: activeColor,
+                      idleColor: idleColor,
+                    ),
                   ),
                 ),
               ),
@@ -87,10 +95,17 @@ class MiniLyricsPanel extends ConsumerWidget {
 }
 
 class _MiniLyricsScroller extends StatefulWidget {
-  const _MiniLyricsScroller({required this.lyrics, required this.activeIndex});
+  const _MiniLyricsScroller({
+    required this.lyrics,
+    required this.activeIndex,
+    this.activeColor,
+    this.idleColor,
+  });
 
   final KaraokeLyrics lyrics;
   final int activeIndex;
+  final Color? activeColor;
+  final Color? idleColor;
 
   @override
   State<_MiniLyricsScroller> createState() => _MiniLyricsScrollerState();
@@ -194,8 +209,9 @@ class _MiniLyricsScrollerState extends State<_MiniLyricsScroller> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: active
-                    ? scheme.onSurface
-                    : scheme.onSurfaceVariant.withValues(alpha: 0.72),
+                    ? widget.activeColor ?? scheme.onSurface
+                    : widget.idleColor ??
+                          scheme.onSurfaceVariant.withValues(alpha: 0.72),
                 fontSize: active ? 14 : 12.5,
                 fontWeight: FontWeight.w400,
                 height: 1.15,

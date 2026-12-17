@@ -5,12 +5,14 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/music_sources/music_source_controller.dart';
 import '../../core/music_sources/music_source_models.dart';
 import '../../core/music_sources/music_source_metadata_parser.dart';
+import '../../core/services/media_library.dart';
 import '../../core/services/permission_service.dart';
 import '../../core/services/storage_browser_service.dart';
 import '../../core/storage/settings_store.dart';
@@ -22,6 +24,14 @@ import '../shell/shell_toolbar_visibility.dart';
 import '../settings/widgets/storage_folder_picker_sheet.dart';
 import 'music_source_import_dialog.dart';
 import 'widgets/music_source_card.dart';
+
+/// Injectable so UI tests can simulate a newer Android SDK.
+final sourcePickerSdkProvider = Provider<Future<int>>((ref) => MediaLibrary.sdk);
+
+/// 是否有读取音源脚本所需的存储权限；可注入以便测试跳过系统权限通道。
+final scriptFileAccessProvider = Provider<Future<bool>>(
+  (ref) => PermissionService.hasScriptFileRead(),
+);
 
 class MusicSourcePage extends ConsumerStatefulWidget {
   const MusicSourcePage({super.key});
@@ -149,63 +159,125 @@ class _MusicSourcePageState extends ConsumerState<MusicSourcePage> {
       if (!await confirmThirdPartySourceRisk(context) || !mounted) return;
       final settings = ref.read(settingsProvider);
       final browser = ref.read(storageBrowserServiceProvider);
-      if (settings.useBuiltInSourceFilePicker && browser.isSupported) {
-        if (!await PermissionService.hasScriptFileRead()) {
-          if (!mounted) return;
-          showAppToast(
-            context,
-            '无法打开内置目录，请在「设置→权限、下载与目录」中授予存储权限',
-            type: AppToastType.warning,
-          );
-          return;
-        }
-        if (!mounted) return;
-        final toolbar = ref.read(shellToolbarVisibleProvider.notifier);
-        final wasToolbarVisible = ref.read(shellToolbarVisibleProvider);
-        toolbar.state = false;
-        String? path;
-        try {
-          path = await showStorageFolderPickerSheet(
-            context,
-            title: '选择音源脚本（.js）',
-            fileExtensions: const {'js'},
-            service: browser,
-          );
-        } finally {
-          if (toolbar.mounted) toolbar.state = wasToolbarVisible;
-        }
-        if (path == null || !mounted) return;
-        final script = await _readScriptFile(path);
-        if (!mounted) return;
-        await _import(script, path, alreadyBusy: true);
-      } else {
-        final result = await FilePicker.platform.pickFiles(
-          dialogTitle: '选择音源脚本',
-          type: FileType.custom,
-          allowedExtensions: const ['js'],
-          withData: true,
+      // Android 9 car ROMs often ship without DocumentsUI, which makes the
+      // system picker fail with PlatformException(FilePicker, Unsupported).
+      // The built-in browser reads legacy external storage directly, so make
+      // it the default on API 28 and below regardless of the legacy setting.
+      var sdk = 0;
+      try {
+        sdk = await ref.read(sourcePickerSdkProvider);
+      } catch (_) {
+        // Unknown SDK: prefer the reliable built-in browser on Android.
+      }
+      final legacyAndroid = browser.isSupported && sdk <= 28;
+      if (browser.isSupported &&
+          (legacyAndroid || settings.useBuiltInSourceFilePicker)) {
+        final handled = await _importViaBuiltInBrowser(browser);
+        if (handled || !mounted) return;
+      }
+      try {
+        await _pickWithSystemFilePicker();
+      } catch (error) {
+        if (!browser.isSupported || !mounted) rethrow;
+        showAppToast(
+          context,
+          '系统文件选择器不可用，已切换到内置目录浏览器',
+          type: AppToastType.warning,
         );
-        if (result == null || !mounted) return;
-        final picked = result.files.single;
-        if (picked.size > kMaxMusicSourceScriptBytes) {
-          throw const FormatException('音源脚本不能超过 2 MB');
-        }
-        final bytes = picked.bytes;
-        final path = picked.path;
-        if (bytes == null && path == null) {
-          throw const FileSystemException('无法读取所选脚本，请尝试开启音源内置文件选择器');
-        }
-        final script = bytes != null
-            ? utf8.decode(bytes)
-            : await _readScriptFile(path!);
-        if (!mounted) return;
-        await _import(script, path ?? picked.name, alreadyBusy: true);
+        final handled = await _importViaBuiltInBrowser(browser);
+        if (!handled) rethrow;
       }
     } catch (error) {
       _showError(error);
     } finally {
       if (mounted) setState(() => _importing = false);
     }
+  }
+
+  /// 主动申请存储权限；查询或申请本身失败时视为可继续，让后续读取自然报错。
+  Future<bool> _ensureScriptFileAccess() async {
+    try {
+      if (await ref.read(scriptFileAccessProvider)) return true;
+      return await PermissionService.requestExternalStorageWrite();
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<bool> _importViaBuiltInBrowser(StorageBrowserService browser) async {
+    if (!browser.isSupported) return false;
+    try {
+      if (!await _ensureScriptFileAccess()) {
+        if (mounted) {
+          showAppToast(
+            context,
+            '未获得存储权限，请在系统设置中授予后再导入音源',
+            type: AppToastType.warning,
+          );
+        }
+        return true;
+      }
+      if (!mounted) return true;
+      final toolbar = ref.read(shellToolbarVisibleProvider.notifier);
+      final wasToolbarVisible = ref.read(shellToolbarVisibleProvider);
+      toolbar.state = false;
+      String? path;
+      try {
+        path = await showStorageFolderPickerSheet(
+          context,
+          title: '选择音源脚本（.js）',
+          fileExtensions: const {'js'},
+          service: browser,
+        );
+      } finally {
+        if (toolbar.mounted) toolbar.state = wasToolbarVisible;
+      }
+      if (path == null || !mounted) return true;
+      final script = await _readScriptFile(path);
+      if (!mounted) return true;
+      await _import(script, path, alreadyBusy: true);
+      return true;
+    } on MissingPluginException {
+      // The native channel is missing in an older APK; allow the caller to
+      // fall back to the system picker in that case.
+      return false;
+    } on FileSystemException {
+      if (mounted) {
+        showAppToast(
+          context,
+          '无法读取该脚本，请把 .js 文件放到内部存储后重试',
+          type: AppToastType.error,
+        );
+      }
+      return true;
+    } catch (error) {
+      _showError(error);
+      return true;
+    }
+  }
+
+  Future<void> _pickWithSystemFilePicker() async {
+    final result = await FilePicker.platform.pickFiles(
+      dialogTitle: '选择音源脚本',
+      type: FileType.custom,
+      allowedExtensions: const ['js'],
+      withData: true,
+    );
+    if (result == null || !mounted) return;
+    final picked = result.files.single;
+    if (picked.size > kMaxMusicSourceScriptBytes) {
+      throw const FormatException('音源脚本不能超过 2 MB');
+    }
+    final bytes = picked.bytes;
+    final path = picked.path;
+    if (bytes == null && path == null) {
+      throw const FileSystemException('无法读取所选脚本，请尝试开启音源内置文件选择器');
+    }
+    final script = bytes != null
+        ? utf8.decode(bytes)
+        : await _readScriptFile(path!);
+    if (!mounted) return;
+    await _import(script, path ?? picked.name, alreadyBusy: true);
   }
 
   Future<String> _readScriptFile(String path) async {

@@ -2,9 +2,12 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart' show ResponseType;
+
 import '../models/enums.dart';
 import '../models/lyric_info.dart';
 import '../models/music_info.dart';
+import '../models/music_url.dart';
 import '../services/app_logger.dart';
 import 'internal/builders.dart';
 import 'internal/crypto_util.dart';
@@ -14,6 +17,14 @@ import 'internal/sdk_http.dart';
 import 'internal/tx_lyric_routing.dart';
 import 'internal/tx_qrc_lyric.dart';
 import 'internal/tx_quality.dart';
+import 'tx_cookie.dart';
+
+typedef TxJsonPoster =
+    Future<dynamic> Function(
+      String url, {
+      Map<String, String>? headers,
+      Object? body,
+    });
 
 class TxSdk {
   TxSdk._();
@@ -229,6 +240,170 @@ class TxSdk {
         )
         .where((v) => v.isNotEmpty && v != '-')
         .toList();
+  }
+
+  /// Filename prefix QQ expects in `UrlGetVkey`. The endpoint returns an empty
+  /// `purl` for every entry unless the exact filename is supplied, which is why
+  /// scripts written against the old parameter set stopped resolving at all.
+  static String? _txFilePrefix(Quality quality) {
+    switch (quality) {
+      case Quality.master:
+      case Quality.hires:
+      case Quality.flac:
+      case Quality.flac24bit:
+      case Quality.atmos:
+      case Quality.atmosPlus:
+        return 'F000';
+      case Quality.k320:
+      case Quality.k192:
+        return 'M800';
+      case Quality.k128:
+        return 'M500';
+      case Quality.wav:
+      case Quality.ape:
+        return null;
+    }
+  }
+
+  /// Resolves a playable URL straight from QQ, without a user-supplied source
+  /// script.
+  ///
+  /// Anonymous requests only get 128k mp3 (320k answers `result 104003`, i.e.
+  /// VIP-only), so callers should treat this as a last resort after the scripted
+  /// sources have failed. Passing [cookie] lifts that limit: the account's
+  /// entitlements apply once both the session key and the uin travel with the
+  /// request.
+  static Future<MusicUrl?> getBuiltinUrl(
+    MusicInfo info,
+    Quality quality, {
+    TxJsonPoster? post,
+    TxCookie? cookie,
+  }) async {
+    final mediaMid = (info.meta.strMediaMid ?? '').trim();
+    final songMid = info.meta.songId.toString().trim();
+    if (mediaMid.isEmpty || songMid.isEmpty) return null;
+
+    final candidates = <({Quality quality, String filename})>[];
+    for (final candidate in [quality, Quality.k320, Quality.k128]) {
+      final prefix = _txFilePrefix(candidate);
+      if (prefix == null) continue;
+      final filename = '$prefix$mediaMid.${candidate.extension}';
+      if (candidates.any((item) => item.filename == filename)) continue;
+      candidates.add((quality: candidate, filename: filename));
+    }
+    if (candidates.isEmpty) return null;
+
+    final sender = post ?? _postJson;
+    // A session only counts when both halves are present; sending a bare cookie
+    // without the uin makes QQ answer 104003 for the same reasons anonymity
+    // does, which would look like a broken VIP account.
+    final session = cookie != null && cookie.isLoggedIn ? cookie : null;
+    final uin = session?.uin ?? '0';
+    dynamic raw;
+    try {
+      raw = await sender(
+        'https://u.y.qq.com/cgi-bin/musicu.fcg',
+        headers: {
+          ..._qqHeaders,
+          if (session != null) 'Cookie': session.raw,
+        },
+        body: {
+          'comm': {
+            'uin': int.tryParse(uin) ?? 0,
+            'format': 'json',
+            'ct': 24,
+            'cv': 4747474,
+            'platform': 'yqq.json',
+            'needNewCode': 1,
+          },
+          'req_1': {
+            'module': 'music.vkey.GetVkey',
+            'method': 'UrlGetVkey',
+            'param': {
+              'guid': '10000',
+              'songmid': [songMid],
+              'filename': [for (final item in candidates) item.filename],
+              'songtype': [0],
+              'uin': uin,
+              'loginflag': 1,
+              'platform': '20',
+            },
+          },
+        },
+      );
+    } catch (error) {
+      await AppLogger.write('tx-builtin', 'vkey request failed: $error');
+      return null;
+    }
+
+    final body = raw is String ? _decodeJsonOrNull(raw) : raw;
+    final request = body is Map ? body['req_1'] : null;
+    final data = request is Map ? request['data'] : null;
+    if (data is! Map) {
+      await AppLogger.write('tx-builtin', 'vkey shape unexpected: $raw');
+      return null;
+    }
+    String? sip;
+    for (final item in (data['sip'] as List? ?? const [])) {
+      final text = item?.toString().trim() ?? '';
+      if (text.isEmpty) continue;
+      sip = text;
+      break;
+    }
+    final rejected = <String>[];
+    for (final entry in (data['midurlinfo'] as List? ?? const [])) {
+      if (entry is! Map) continue;
+      final purl = (entry['purl'] ?? '').toString();
+      final filename = (entry['filename'] ?? '').toString();
+      if (purl.isEmpty) {
+        // `result` explains the refusal: 104003 is VIP-only, 0 with an empty
+        // purl means the track simply has no file at that quality.
+        rejected.add('$filename=${entry['result']}');
+        continue;
+      }
+      final matched = candidates.where((item) => item.filename == filename);
+      final type = matched.isEmpty ? quality : matched.first.quality;
+      final url = purl.startsWith('http')
+          ? purl
+          : '${sip ?? 'https://ws.stream.qqmusic.qq.com/'}$purl';
+      await AppLogger.write(
+        'tx-builtin',
+        'resolved song=$songMid quality=${type.code} file=$filename '
+            'loggedIn=${session != null}',
+      );
+      return MusicUrl(url: url, type: type, fileName: filename);
+    }
+    await AppLogger.write(
+      'tx-builtin',
+      'no purl song=$songMid loggedIn=${session != null} '
+          'files=${candidates.map((c) => c.filename).join(",")} '
+          'results=${rejected.join(",")}',
+    );
+    return null;
+  }
+
+  static dynamic _decodeJsonOrNull(String raw) {
+    try {
+      return jsonDecode(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<dynamic> _postJson(
+    String url, {
+    Map<String, String>? headers,
+    Object? body,
+  }) async {
+    final result = await SdkHttp.fetch<dynamic>(
+      url,
+      method: 'POST',
+      headers: headers,
+      body: body,
+      responseType: ResponseType.plain,
+    );
+    final raw = result.body;
+    return raw is String ? _decodeJsonOrNull(raw) : raw;
   }
 
   static Future<String?> getPicUrl(MusicInfo info) async {

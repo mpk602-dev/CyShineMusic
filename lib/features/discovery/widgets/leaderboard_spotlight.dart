@@ -216,12 +216,45 @@ class _LeaderboardPreviewCard extends ConsumerWidget {
                           Expanded(
                             child: Align(
                               alignment: Alignment.centerLeft,
-                              child: Text(
-                                '预览加载失败，轻触查看榜单',
-                                maxLines: 2,
-                                style: TextStyle(
-                                  color: scheme.onSurfaceVariant,
-                                  fontSize: 12,
+                              // Retrying here keeps the tap on the card itself
+                              // (which opens the board) from being the only way
+                              // to recover a preview that lost its first
+                              // round-trip.
+                              child: GestureDetector(
+                                key: ValueKey(
+                                  'leaderboard-preview-retry-${board.key}',
+                                ),
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => ref.invalidate(
+                                  leaderboardPreviewProvider((
+                                    source: board.source,
+                                    boardId: board.boardId,
+                                  )),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        '预览加载失败',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: scheme.onSurfaceVariant,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '重试',
+                                      style: TextStyle(
+                                        color: scheme.primary,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),

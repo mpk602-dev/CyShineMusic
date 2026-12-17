@@ -4,12 +4,59 @@ import 'dart:typed_data';
 import '../models/enums.dart';
 import '../models/lyric_info.dart';
 import '../models/music_info.dart';
+import '../models/music_url.dart';
+import '../services/app_logger.dart';
 import 'internal/builders.dart';
 import 'internal/crypto_util.dart';
 import 'internal/format.dart';
 import 'internal/sdk_http.dart';
 import 'internal/wy_quality.dart';
 import 'internal/wy_yrc.dart';
+
+/// One User-Agent for the QR login *and* every later web call. NetEase's risk
+/// control compares fingerprints: a session that logs in as Chrome/120.0 and
+/// then talks as Chrome/120 looks like it moved to another device, and expired
+/// sessions are exactly what that produces.
+const String wyDesktopUserAgent =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+/// The signed-in NetEase session, mirrored out of the secure store so the
+/// static SDKs (playlist / leaderboard / catalog) can attach it without
+/// threading a `Ref` through every call site.
+///
+/// Signed-in requests matter for more than quality: `/api/v3/discovery/
+/// recommend/songs` answers a generic pool when anonymous and the account's
+/// own 每日推荐 when `MUSIC_U` is present.
+class WySession {
+  WySession._();
+
+  static String? cookie;
+
+  static bool get isLoggedIn => (cookie ?? '').trim().isNotEmpty;
+
+  /// Headers every web API call should carry. `Cookie` is only added when a
+  /// session exists, so anonymous behaviour is unchanged.
+  static Map<String, String> headers({
+    Map<String, String>? extra,
+    bool withCookie = true,
+  }) {
+    final session = withCookie ? (cookie ?? '').trim() : '';
+    return <String, String>{
+      'Referer': 'https://music.163.com/',
+      'User-Agent': wyDesktopUserAgent,
+      ...?extra,
+      if (session.isNotEmpty) 'Cookie': session,
+    };
+  }
+}
+
+typedef WyJsonPoster =
+    Future<dynamic> Function(
+      String url, {
+      Map<String, String>? headers,
+      Object? body,
+    });
 
 class WySdk {
   WySdk._();
@@ -261,6 +308,142 @@ class WySdk {
           ? null
           : wyYrcToLxLyric(yrcRaw),
     );
+  }
+
+  static Map<String, String> get _wyUrlHeaders => WySession.headers();
+
+  /// NetEase level name for a quality. `wav`/`ape` have no equivalent and are
+  /// left to the source scripts.
+  static String? _wyLevel(Quality quality) => switch (quality) {
+    Quality.k128 => 'standard',
+    Quality.k192 => 'higher',
+    Quality.k320 => 'exhigh',
+    Quality.flac ||
+    Quality.flac24bit ||
+    Quality.hires ||
+    Quality.master ||
+    Quality.atmos ||
+    Quality.atmosPlus => 'lossless',
+    Quality.wav || Quality.ape => null,
+  };
+
+  /// What the server actually handed back. It silently degrades: an anonymous
+  /// `lossless` request comes back as `exhigh`/320000, so the answer — not the
+  /// request — decides the label.
+  static Quality _wyQualityOf(Map entry) {
+    if (entry['type']?.toString() == 'flac') return Quality.flac;
+    switch (entry['level']?.toString()) {
+      case 'standard':
+        return Quality.k128;
+      case 'higher':
+        return Quality.k192;
+      case 'exhigh':
+        return Quality.k320;
+      case 'lossless':
+        return Quality.flac;
+      case 'hires':
+        return Quality.hires;
+      case 'jymaster':
+        return Quality.master;
+    }
+    final br =
+        int.tryParse(entry['br']?.toString() ?? '') ??
+        int.tryParse(entry['bitrate']?.toString() ?? '');
+    if (br == null) return Quality.k128;
+    if (br >= 999000) return Quality.flac;
+    if (br >= 300000) return Quality.k320;
+    if (br >= 180000) return Quality.k192;
+    return Quality.k128;
+  }
+
+  /// Resolves a playable URL straight from NetEase, without a source script.
+  ///
+  /// This is the last-resort path, used only after every enabled script failed
+  /// for the track: anonymous requests still work for a large share of the
+  /// catalogue, and the response tells which quality was actually granted.
+  static Future<MusicUrl?> getBuiltinUrl(
+    MusicInfo info,
+    Quality quality, {
+    WyJsonPoster? post,
+    String? cookie,
+  }) async {
+    final fromMeta = info.meta.songId.toString().trim();
+    final songId = fromMeta.isNotEmpty ? fromMeta : info.id;
+    if (songId.isEmpty) return null;
+    final level = _wyLevel(quality);
+    if (level == null) return null;
+
+    final sender = post ?? _postForm;
+    final attempts = <String>[level, 'exhigh', 'standard'];
+    final tried = <String>{};
+    for (final attempt in attempts) {
+      if (!tried.add(attempt)) continue;
+      Object? raw;
+      try {
+        raw = await sender(
+          'https://music.163.com/api/song/enhance/player/url/v1',
+          headers: {
+            ..._wyUrlHeaders,
+            // Signed-in accounts get the full level they ask for; anonymous
+            // requests are silently capped at exhigh.
+            if (cookie != null && cookie.trim().isNotEmpty) 'Cookie': cookie,
+          },
+          body: {
+            'ids': '[$songId]',
+            'level': attempt,
+            'encodeType': attempt == 'standard' ? 'mp3' : 'flac',
+          },
+        );
+      } catch (error) {
+        await AppLogger.write('wy-builtin', 'url request failed: $error');
+        continue;
+      }
+      final body = _decodeBody(raw);
+      final data = body is Map ? body['data'] : null;
+      Map? entry;
+      if (data is List) {
+        for (final item in data) {
+          if (item is Map) {
+            entry = item;
+            break;
+          }
+        }
+      } else if (data is Map) {
+        entry = data;
+      }
+      if (entry == null) continue;
+      final url = (entry['url'] ?? '').toString().trim();
+      if (url.isEmpty) continue;
+      final type = _wyQualityOf(entry);
+      await AppLogger.write(
+        'wy-builtin',
+        'resolved song=$songId requested=$attempt quality=${type.code}',
+      );
+      return MusicUrl(
+        url: url,
+        type: type,
+        fileName: '$songId.${type.extension}',
+      );
+    }
+    await AppLogger.write('wy-builtin', 'no url song=$songId level=$level');
+    return null;
+  }
+
+  static Future<dynamic> _postForm(
+    String url, {
+    Map<String, String>? headers,
+    Object? body,
+  }) async {
+    final form = body is Map
+        ? body.map((key, value) => MapEntry(key.toString(), value))
+        : null;
+    final result = await SdkHttp.fetch<dynamic>(
+      url,
+      method: 'POST',
+      headers: headers,
+      form: form,
+    );
+    return result.body;
   }
 
   // wy returns JSON; if our http layer dropped JSON parsing for any reason

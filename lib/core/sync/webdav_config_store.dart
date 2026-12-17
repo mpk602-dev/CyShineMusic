@@ -11,6 +11,19 @@ const String _kWebDavAutoSyncKey = 'webdav_auto_sync_v1';
 const String _kWebDavLinkedKey = 'webdav_linked_v1';
 const String _kWebDavLastSyncKey = 'webdav_last_sync_v1';
 const String _kWebDavPasswordKey = 'webdav_sync_password_v1';
+const String _kWebDavSeededKey = 'webdav_seeded_v1';
+
+/// Optional pre-filled sync target. The values only populate the form;
+/// [_kWebDavLinkedKey] stays false, because linking runs a snapshot comparison
+/// that can replace the local music sources and playlists. The user still has
+/// to confirm once from the settings page.
+///
+/// Left empty in source: this repository is public and account credentials
+/// must not be committed. Fill them in locally (or inject at build time) to
+/// ship a pre-configured build.
+const String kDefaultWebDavBaseUrl = '';
+const String kDefaultWebDavUsername = '';
+const String kDefaultWebDavPassword = '';
 
 class WebDavSyncConfig {
   const WebDavSyncConfig({
@@ -87,6 +100,7 @@ class WebDavConfigStore {
   final WebDavSecretStore _secrets;
 
   Future<WebDavSyncConfig> load() async {
+    await _seedDefaults();
     return WebDavSyncConfig(
       baseUrl: _preferences.getString(_kWebDavUrlKey) ?? '',
       username: _preferences.getString(_kWebDavUsernameKey) ?? '',
@@ -94,6 +108,28 @@ class WebDavConfigStore {
       autoSync: _preferences.getBool(_kWebDavAutoSyncKey) ?? true,
       linked: _preferences.getBool(_kWebDavLinkedKey) ?? false,
     );
+  }
+
+  /// Fills the form once. Guarded by its own flag instead of testing for empty
+  /// fields, so a user who clears the address does not get it written back.
+  Future<void> _seedDefaults() async {
+    if (kDefaultWebDavBaseUrl.isEmpty &&
+        kDefaultWebDavUsername.isEmpty &&
+        kDefaultWebDavPassword.isEmpty) {
+      return;
+    }
+    if (_preferences.getBool(_kWebDavSeededKey) ?? false) return;
+    await _preferences.setBool(_kWebDavSeededKey, true);
+    if ((_preferences.getString(_kWebDavUrlKey) ?? '').isEmpty) {
+      await _preferences.setString(_kWebDavUrlKey, kDefaultWebDavBaseUrl);
+    }
+    if ((_preferences.getString(_kWebDavUsernameKey) ?? '').isEmpty) {
+      await _preferences.setString(_kWebDavUsernameKey, kDefaultWebDavUsername);
+    }
+    final password = await _secrets.read(_kWebDavPasswordKey);
+    if (password == null || password.isEmpty) {
+      await _secrets.write(_kWebDavPasswordKey, kDefaultWebDavPassword);
+    }
   }
 
   Future<void> save(WebDavSyncConfig config) async {

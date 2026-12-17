@@ -11,6 +11,7 @@ import 'playlist_adapters/kg_playlist_adapter.dart';
 import 'playlist_adapters/kw_playlist_adapter.dart';
 import 'playlist_adapters/mg_playlist_adapter.dart';
 import 'qs_sdk.dart';
+import 'wy_sdk.dart';
 
 class PlaylistSdk {
   const PlaylistSdk._();
@@ -389,16 +390,13 @@ class PlaylistSdk {
     final requestLimit = maxTracks != null && maxTracks > 0
         ? maxTracks
         : 100000;
-    final detail = await SdkHttp.getJson(
-      'https://music.163.com/api/v6/playlist/detail?id=$id'
-      '&n=$requestLimit&s=0',
-      headers: const {
-        'Referer': 'https://music.163.com/',
-        'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-            'Chrome/120.0.0.0 Safari/537.36',
-      },
-    );
+    // Signed in or not, the web endpoint is the same; the session only decides
+    // whether VIP tracks come back with their metadata.
+    // `/api/v6` occasionally answers with a redirect page on mobile networks;
+    // the legacy path returns the same payload.
+    final detail =
+        await _loadWyDetail(id, requestLimit) ??
+        await _loadWyDetail(id, requestLimit, legacy: true);
     if (detail is! Map || detail['code'] != 200 || detail['playlist'] is! Map) {
       throw Exception('网易云歌单解析失败');
     }
@@ -460,6 +458,26 @@ class PlaylistSdk {
         .toList();
   }
 
+  /// One round-trip to the playlist detail endpoint. Returns null only when
+  /// the response is unusable, so the caller can try the legacy path.
+  static Future<Object?> _loadWyDetail(
+    String id,
+    int limit, {
+    bool legacy = false,
+  }) async {
+    final path = legacy ? '/api/playlist/detail' : '/api/v6/playlist/detail';
+    try {
+      final body = await SdkHttp.getJson(
+        'https://music.163.com$path?id=$id&n=$limit&s=0',
+        headers: WySession.headers(),
+      );
+      if (body is Map && body['playlist'] is Map) return body;
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<List<Map>> _fetchWySongs(List<String> ids) async {
     final out = <Map>[];
     for (var i = 0; i < ids.length; i += 200) {
@@ -468,12 +486,7 @@ class PlaylistSdk {
         Uri.https('music.163.com', '/api/song/detail', {
           'ids': jsonEncode(chunk.map(int.parse).toList()),
         }).toString(),
-        headers: const {
-          'Referer': 'https://music.163.com/',
-          'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-              'Chrome/120.0.0.0 Safari/537.36',
-        },
+        headers: WySession.headers(),
       );
       final songs = body is Map ? body['songs'] : null;
       if (songs is! List) continue;

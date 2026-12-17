@@ -55,6 +55,12 @@ class PlayerTrack {
 
   bool get isLocal => kind == PlayerTrackKind.localFile;
 
+  /// The id a remote track gets. Anything holding only a [MusicInfo] — queue
+  /// rows, daily picks — must build the id the same way, otherwise "is this the
+  /// song playing right now" never matches.
+  static String remoteIdFor(MusicInfo music) =>
+      '${music.source.code}:${music.id}:remote';
+
   List<Quality> get availableQualities => List<Quality>.unmodifiable(
     availableQualityOptions.map((option) => option.type),
   );
@@ -78,7 +84,7 @@ class PlayerTrack {
       selected: quality,
     );
     return PlayerTrack(
-      id: '${music.source.code}:${music.id}:remote',
+      id: PlayerTrack.remoteIdFor(music),
       kind: PlayerTrackKind.remote,
       title: music.name,
       artist: music.singer.trim().isEmpty ? '未知歌手' : music.singer.trim(),
@@ -117,7 +123,7 @@ class PlayerTrack {
         (trustSavedPath || isLocalAudioSourceAvailable(path));
     if (!hasLocalFile && music != null) {
       return PlayerTrack(
-        id: '${music.source.code}:${music.id}:remote',
+        id: PlayerTrack.remoteIdFor(music),
         kind: PlayerTrackKind.remote,
         title: music.name,
         artist: music.singer.trim().isEmpty ? '未知歌手' : music.singer.trim(),

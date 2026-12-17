@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'desktop_lyric_settings.dart';
+export 'desktop_lyric_settings.dart';
 import '../services/storage_location.dart';
 import '../services/saf_storage.dart';
 import '../api/dio_factory.dart';
@@ -35,10 +37,13 @@ const String _kSquareAlbumCoverEnabledKey = 'square_album_cover_enabled';
 const String _kImmersivePlayerEnabledKey = 'immersive_player_enabled';
 const String _kLyricFontWeightKey = 'lyric_font_weight';
 const String _kLyricFontSizeKey = 'lyric_font_size';
+const String _kActiveLyricColorKey = 'active_lyric_color_index';
+const String _kIdleLyricColorKey = 'idle_lyric_color_index';
 const String _kCarPadModeEnabledKey = 'car_pad_mode_enabled';
 const String _kCarDisplayEnabledKey = 'car_display_enabled';
 const String _kCarDisplaySizeKey = 'car_display_size';
 const String _kAutoPlayOnStartupKey = 'auto_play_on_startup';
+const String _kOpenPlayerOnStartupKey = 'open_player_on_startup';
 const String _kSkipStartupScreenKey = 'skip_startup_screen';
 const String _kCheckForUpdatesOnStartupKey = 'check_for_updates_on_startup';
 const String _kUseNativeNavigationKey = 'use_native_navigation';
@@ -54,6 +59,8 @@ const String _kPlatformButtonOnLeftKey = 'platform_button_on_left';
 const String _kOnlinePlaybackQualityKey = 'online_playback_quality';
 const String _kBatchDownloadQualityKey = 'batch_download_quality';
 const String _kShowMiniLyricsKey = 'show_mini_lyrics';
+const String _kLyricMotionAlwaysOnKey = 'lyric_motion_always_on';
+const String _kDesktopLyricSettingsKey = 'desktop_lyric_settings_v1';
 const String _kGrooveShiftEnabledKey = 'groove_shift_enabled';
 const String _kAllowMixWithOthersKey = 'allow_mix_with_others';
 const String _kBluetoothLyricEnabledKey = 'bluetooth_lyric_enabled';
@@ -68,6 +75,48 @@ const kLyricFontWeightDefault = 200.0;
 const kLyricFontSizeMin = 16.0;
 const kLyricFontSizeMax = 56.0;
 const kLyricFontSizeDefault = 28.0;
+
+/// 11 色歌词调色板：红橙黄绿青蓝紫霓(亮粉)黑白灰。
+const List<Color> kLyricColorPalette = <Color>[
+  Color(0xFFF05252), // 红
+  Color(0xFFF59E0B), // 橙
+  Color(0xFFFACC15), // 黄
+  Color(0xFF22C55E), // 绿
+  Color(0xFF06B6D4), // 青
+  Color(0xFF3B82F6), // 蓝
+  Color(0xFFA855F7), // 紫
+  Color(0xFFFF2D95), // 霓（亮粉）
+  Color(0xFF000000), // 黑
+  Color(0xFFFFFFFF), // 白
+  Color(0xFF9E9E9E), // 灰
+];
+
+const List<String> kLyricColorNames = <String>[
+  '红',
+  '橙',
+  '黄',
+  '绿',
+  '青',
+  '蓝',
+  '紫',
+  '霓',
+  '黑',
+  '白',
+  '灰',
+];
+
+/// copyWith 中用于区分「不修改」与「设为 null 恢复默认」的哨兵。
+const Object _sentinel = Object();
+
+/// null 表示跟随默认取色；非 null 时必须在调色板范围内。
+int? normalizeLyricColorIndex(Object? value) {
+  if (value == null) return null;
+  final index = value is int ? value : (value is num ? value.toInt() : null);
+  if (index == null || index < 0 || index >= kLyricColorPalette.length) {
+    return null;
+  }
+  return index;
+}
 
 double normalizeLyricFontWeight(double value) =>
     (value.clamp(kLyricFontWeightMin, kLyricFontWeightMax) / 100)
@@ -126,10 +175,13 @@ class AppSettings {
     this.immersivePlayerEnabled = false,
     this.lyricFontWeight = kLyricFontWeightDefault,
     this.lyricFontSize = kLyricFontSizeDefault,
+    this.activeLyricColorIndex,
+    this.idleLyricColorIndex,
     required this.carPadModeEnabled,
     this.carDisplayEnabled = false,
     this.carDisplaySize = 1.0,
     this.autoPlayOnStartup = false,
+    this.openPlayerOnStartup = true,
     this.skipStartupScreen = false,
     this.checkForUpdatesOnStartup = true,
     required this.navigationMode,
@@ -142,6 +194,8 @@ class AppSettings {
     required this.onlinePlaybackQuality,
     required this.batchDownloadQuality,
     required this.showMiniLyrics,
+    this.lyricMotionAlwaysOn = true,
+    this.desktopLyricSettings = const DesktopLyricSettings(),
     this.grooveShiftEnabled = false,
     required this.allowMixWithOthers,
     required this.bluetoothLyricEnabled,
@@ -171,6 +225,10 @@ class AppSettings {
   final double lyricFontWeight;
   final double lyricFontSize;
 
+  /// 歌词颜色调色板索引；null 表示跟随默认（封面/主题）取色。
+  final int? activeLyricColorIndex;
+  final int? idleLyricColorIndex;
+
   /// Uses the split album-and-lyrics player layout on car displays and pads.
   /// This is deliberately manual so ordinary large screens retain phone UI.
   final bool carPadModeEnabled;
@@ -180,6 +238,10 @@ class AppSettings {
   final bool carDisplayEnabled;
   final double carDisplaySize;
   final bool autoPlayOnStartup;
+
+  /// Launches straight into the now-playing screen instead of the search tab.
+  /// Handy on car units, where the player is the only screen in daily use.
+  final bool openPlayerOnStartup;
   final bool skipStartupScreen;
   final bool checkForUpdatesOnStartup;
   final AppNavigationMode navigationMode;
@@ -200,6 +262,15 @@ class AppSettings {
   final OnlinePlaybackQuality onlinePlaybackQuality;
   final OnlinePlaybackQuality batchDownloadQuality;
   final bool showMiniLyrics;
+
+  /// Keeps lyric motion (scroll / blur / focus transitions) alive even when
+  /// the platform reports `disableAnimations`. Car head units frequently ship
+  /// with all system animation scales switched off, which otherwise collapses
+  /// every lyric transition into an instant jump.
+  final bool lyricMotionAlwaysOn;
+
+  /// Configuration of the system-level floating lyric window.
+  final DesktopLyricSettings desktopLyricSettings;
 
   /// Whether playback should avoid taking exclusive audio focus so other apps
   /// can continue playing at the same time.
@@ -243,10 +314,13 @@ class AppSettings {
     bool? immersivePlayerEnabled,
     double? lyricFontWeight,
     double? lyricFontSize,
+    Object? activeLyricColorIndex = _sentinel,
+    Object? idleLyricColorIndex = _sentinel,
     bool? carPadModeEnabled,
     bool? carDisplayEnabled,
     double? carDisplaySize,
     bool? autoPlayOnStartup,
+    bool? openPlayerOnStartup,
     bool? skipStartupScreen,
     bool? checkForUpdatesOnStartup,
     AppNavigationMode? navigationMode,
@@ -260,6 +334,8 @@ class AppSettings {
     OnlinePlaybackQuality? onlinePlaybackQuality,
     OnlinePlaybackQuality? batchDownloadQuality,
     bool? showMiniLyrics,
+    bool? lyricMotionAlwaysOn,
+    DesktopLyricSettings? desktopLyricSettings,
     bool? grooveShiftEnabled,
     bool? allowMixWithOthers,
     bool? bluetoothLyricEnabled,
@@ -291,10 +367,17 @@ class AppSettings {
         immersivePlayerEnabled ?? this.immersivePlayerEnabled,
     lyricFontWeight: lyricFontWeight ?? this.lyricFontWeight,
     lyricFontSize: lyricFontSize ?? this.lyricFontSize,
+    activeLyricColorIndex: identical(activeLyricColorIndex, _sentinel)
+        ? this.activeLyricColorIndex
+        : normalizeLyricColorIndex(activeLyricColorIndex),
+    idleLyricColorIndex: identical(idleLyricColorIndex, _sentinel)
+        ? this.idleLyricColorIndex
+        : normalizeLyricColorIndex(idleLyricColorIndex),
     carPadModeEnabled: carPadModeEnabled ?? this.carPadModeEnabled,
     carDisplayEnabled: carDisplayEnabled ?? this.carDisplayEnabled,
     carDisplaySize: carDisplaySize ?? this.carDisplaySize,
     autoPlayOnStartup: autoPlayOnStartup ?? this.autoPlayOnStartup,
+    openPlayerOnStartup: openPlayerOnStartup ?? this.openPlayerOnStartup,
     skipStartupScreen: skipStartupScreen ?? this.skipStartupScreen,
     checkForUpdatesOnStartup:
         checkForUpdatesOnStartup ?? this.checkForUpdatesOnStartup,
@@ -315,6 +398,8 @@ class AppSettings {
     onlinePlaybackQuality: onlinePlaybackQuality ?? this.onlinePlaybackQuality,
     batchDownloadQuality: batchDownloadQuality ?? this.batchDownloadQuality,
     showMiniLyrics: showMiniLyrics ?? this.showMiniLyrics,
+    lyricMotionAlwaysOn: lyricMotionAlwaysOn ?? this.lyricMotionAlwaysOn,
+    desktopLyricSettings: desktopLyricSettings ?? this.desktopLyricSettings,
     grooveShiftEnabled: grooveShiftEnabled ?? this.grooveShiftEnabled,
     allowMixWithOthers: allowMixWithOthers ?? this.allowMixWithOthers,
     bluetoothLyricEnabled: bluetoothLyricEnabled ?? this.bluetoothLyricEnabled,
@@ -335,6 +420,7 @@ class AppSettings {
     flowingLightEnabled: true,
     carPadModeEnabled: false,
     autoPlayOnStartup: false,
+    openPlayerOnStartup: true,
     skipStartupScreen: false,
     navigationMode: AppNavigationMode.floatingCapsule,
     networkAdapterMode: NetworkAdapterMode.system,
@@ -344,6 +430,8 @@ class AppSettings {
     onlinePlaybackQuality: OnlinePlaybackQuality.highest,
     batchDownloadQuality: OnlinePlaybackQuality.highest,
     showMiniLyrics: true,
+    lyricMotionAlwaysOn: true,
+    desktopLyricSettings: DesktopLyricSettings(),
     allowMixWithOthers: false,
     bluetoothLyricEnabled: false,
     bluetoothFullLyricEnabled: false,
@@ -452,12 +540,20 @@ class SettingsNotifier extends Notifier<AppSettings> {
               (_prefs.get(_kLyricFontSizeKey) as num).toDouble(),
             )
           : kLyricFontSizeDefault,
+      activeLyricColorIndex: normalizeLyricColorIndex(
+        _prefs.get(_kActiveLyricColorKey),
+      ),
+      idleLyricColorIndex: normalizeLyricColorIndex(
+        _prefs.get(_kIdleLyricColorKey),
+      ),
       carPadModeEnabled: _prefs.getBool(_kCarPadModeEnabledKey) ?? false,
       carDisplayEnabled: _prefs.getBool(_kCarDisplayEnabledKey) ?? false,
       carDisplaySize: _decodeCarDisplaySize(
         _prefs.getDouble(_kCarDisplaySizeKey),
       ),
       autoPlayOnStartup: _prefs.getBool(_kAutoPlayOnStartupKey) ?? false,
+      openPlayerOnStartup:
+          _prefs.getBool(_kOpenPlayerOnStartupKey) ?? true,
       skipStartupScreen: _prefs.getBool(_kSkipStartupScreenKey) ?? false,
       checkForUpdatesOnStartup:
           _prefs.getBool(_kCheckForUpdatesOnStartupKey) ?? true,
@@ -484,6 +580,10 @@ class SettingsNotifier extends Notifier<AppSettings> {
         _prefs.getString(_kBatchDownloadQualityKey),
       ),
       showMiniLyrics: _prefs.getBool(_kShowMiniLyricsKey) ?? true,
+      lyricMotionAlwaysOn: _prefs.getBool(_kLyricMotionAlwaysOnKey) ?? true,
+      desktopLyricSettings: DesktopLyricSettings.decode(
+        _prefs.getString(_kDesktopLyricSettingsKey),
+      ),
       grooveShiftEnabled: _prefs.getBool(_kGrooveShiftEnabledKey) ?? false,
       allowMixWithOthers: readAllowMixWithOthersPreference(_prefs),
       bluetoothLyricEnabled:
@@ -722,6 +822,33 @@ class SettingsNotifier extends Notifier<AppSettings> {
     await _prefs.setDouble(_kLyricFontSizeKey, nextSize);
   }
 
+  /// 设置歌词颜色索引；null 恢复为跟随默认取色。
+  Future<void> setLyricColors({
+    required Object? activeIndex,
+    required Object? idleIndex,
+  }) async {
+    final nextActive = normalizeLyricColorIndex(activeIndex);
+    final nextIdle = normalizeLyricColorIndex(idleIndex);
+    if (state.activeLyricColorIndex == nextActive &&
+        state.idleLyricColorIndex == nextIdle) {
+      return;
+    }
+    state = state.copyWith(
+      activeLyricColorIndex: nextActive,
+      idleLyricColorIndex: nextIdle,
+    );
+    await _persistLyricColor(_kActiveLyricColorKey, nextActive);
+    await _persistLyricColor(_kIdleLyricColorKey, nextIdle);
+  }
+
+  Future<void> _persistLyricColor(String key, int? index) async {
+    if (index == null) {
+      await _prefs.remove(key);
+    } else {
+      await _prefs.setInt(key, index);
+    }
+  }
+
   Future<void> setCarPadModeEnabled(bool value) async {
     await _prefs.setBool(_kCarPadModeEnabledKey, value);
     state = state.copyWith(carPadModeEnabled: value);
@@ -744,6 +871,11 @@ class SettingsNotifier extends Notifier<AppSettings> {
   Future<void> setAutoPlayOnStartup(bool value) async {
     await _prefs.setBool(_kAutoPlayOnStartupKey, value);
     state = state.copyWith(autoPlayOnStartup: value);
+  }
+
+  Future<void> setOpenPlayerOnStartup(bool value) async {
+    await _prefs.setBool(_kOpenPlayerOnStartupKey, value);
+    state = state.copyWith(openPlayerOnStartup: value);
   }
 
   Future<void> setSkipStartupScreen(bool value) async {
@@ -797,10 +929,13 @@ class SettingsNotifier extends Notifier<AppSettings> {
       'immersivePlayerEnabled': state.immersivePlayerEnabled,
       'lyricFontWeight': state.lyricFontWeight,
       'lyricFontSize': state.lyricFontSize,
+      'activeLyricColorIndex': state.activeLyricColorIndex,
+      'idleLyricColorIndex': state.idleLyricColorIndex,
       'carPadModeEnabled': state.carPadModeEnabled,
       'carDisplayEnabled': state.carDisplayEnabled,
       'carDisplaySize': state.carDisplaySize,
       'autoPlayOnStartup': state.autoPlayOnStartup,
+      'openPlayerOnStartup': state.openPlayerOnStartup,
       'skipStartupScreen': state.skipStartupScreen,
       'checkForUpdatesOnStartup': state.checkForUpdatesOnStartup,
       'navigationMode': state.navigationMode.code,
@@ -817,6 +952,8 @@ class SettingsNotifier extends Notifier<AppSettings> {
       'onlinePlaybackQuality': state.onlinePlaybackQuality.code,
       'batchDownloadQuality': state.batchDownloadQuality.code,
       'showMiniLyrics': state.showMiniLyrics,
+      'lyricMotionAlwaysOn': state.lyricMotionAlwaysOn,
+      'desktopLyric': state.desktopLyricSettings.toJson(),
       'grooveShiftEnabled': state.grooveShiftEnabled,
       'allowMixWithOthers': state.allowMixWithOthers,
       'bluetoothLyricEnabled': state.bluetoothLyricEnabled,
@@ -927,6 +1064,12 @@ class SettingsNotifier extends Notifier<AppSettings> {
       immersivePlayerEnabled: playerEffects.immersive,
       lyricFontWeight: _backupLyricFontWeight(json, current.lyricFontWeight),
       lyricFontSize: _backupLyricFontSize(json, current.lyricFontSize),
+      activeLyricColorIndex:
+          normalizeLyricColorIndex(json['activeLyricColorIndex']) ??
+          current.activeLyricColorIndex,
+      idleLyricColorIndex:
+          normalizeLyricColorIndex(json['idleLyricColorIndex']) ??
+          current.idleLyricColorIndex,
       carPadModeEnabled: _backupBool(
         json,
         'carPadModeEnabled',
@@ -942,6 +1085,11 @@ class SettingsNotifier extends Notifier<AppSettings> {
         json,
         'autoPlayOnStartup',
         current.autoPlayOnStartup,
+      ),
+      openPlayerOnStartup: _backupBool(
+        json,
+        'openPlayerOnStartup',
+        current.openPlayerOnStartup,
       ),
       skipStartupScreen: _backupBool(
         json,
@@ -986,6 +1134,14 @@ class SettingsNotifier extends Notifier<AppSettings> {
         'showMiniLyrics',
         current.showMiniLyrics,
       ),
+      lyricMotionAlwaysOn: _backupBool(
+        json,
+        'lyricMotionAlwaysOn',
+        current.lyricMotionAlwaysOn,
+      ),
+      desktopLyricSettings: json['desktopLyric'] is Map
+          ? DesktopLyricSettings.fromJson(json['desktopLyric'])
+          : current.desktopLyricSettings,
       grooveShiftEnabled: _backupBool(
         json,
         'grooveShiftEnabled',
@@ -1051,10 +1207,13 @@ class SettingsNotifier extends Notifier<AppSettings> {
       ),
       _prefs.setDouble(_kLyricFontWeightKey, next.lyricFontWeight),
       _prefs.setDouble(_kLyricFontSizeKey, next.lyricFontSize),
+      _persistLyricColor(_kActiveLyricColorKey, next.activeLyricColorIndex),
+      _persistLyricColor(_kIdleLyricColorKey, next.idleLyricColorIndex),
       _prefs.setBool(_kCarPadModeEnabledKey, next.carPadModeEnabled),
       _prefs.setBool(_kCarDisplayEnabledKey, next.carDisplayEnabled),
       _prefs.setDouble(_kCarDisplaySizeKey, next.carDisplaySize),
       _prefs.setBool(_kAutoPlayOnStartupKey, next.autoPlayOnStartup),
+      _prefs.setBool(_kOpenPlayerOnStartupKey, next.openPlayerOnStartup),
       _prefs.setBool(_kSkipStartupScreenKey, next.skipStartupScreen),
       _prefs.setBool(
         _kCheckForUpdatesOnStartupKey,
@@ -1084,6 +1243,11 @@ class SettingsNotifier extends Notifier<AppSettings> {
         next.batchDownloadQuality.code,
       ),
       _prefs.setBool(_kShowMiniLyricsKey, next.showMiniLyrics),
+      _prefs.setBool(_kLyricMotionAlwaysOnKey, next.lyricMotionAlwaysOn),
+      _prefs.setString(
+        _kDesktopLyricSettingsKey,
+        next.desktopLyricSettings.encode(),
+      ),
       _prefs.setBool(_kGrooveShiftEnabledKey, next.grooveShiftEnabled),
       _prefs.setBool(_kAllowMixWithOthersKey, next.allowMixWithOthers),
       _prefs.setBool(_kBluetoothLyricEnabledKey, next.bluetoothLyricEnabled),
@@ -1350,6 +1514,8 @@ class SettingsNotifier extends Notifier<AppSettings> {
     'immersivePlayerEnabled': state.immersivePlayerEnabled,
     'lyricFontWeight': state.lyricFontWeight,
     'lyricFontSize': state.lyricFontSize,
+    'activeLyricColorIndex': state.activeLyricColorIndex,
+    'idleLyricColorIndex': state.idleLyricColorIndex,
   };
 
   Future<void> applyAppearanceFromSync(Object value) async {
@@ -1454,6 +1620,12 @@ class SettingsNotifier extends Notifier<AppSettings> {
     final syncedLyricSize = rawLyricSize == null
         ? null
         : normalizeLyricFontSize((rawLyricSize as num).toDouble());
+    final syncedActiveColor = json.containsKey('activeLyricColorIndex')
+        ? normalizeLyricColorIndex(json['activeLyricColorIndex'])
+        : _sentinel;
+    final syncedIdleColor = json.containsKey('idleLyricColorIndex')
+        ? normalizeLyricColorIndex(json['idleLyricColorIndex'])
+        : _sentinel;
     final rawPlaylistColors = json['playlistArtworkColorsEnabled'];
     if (json.containsKey('playlistArtworkColorsEnabled') &&
         rawPlaylistColors is! bool) {
@@ -1476,6 +1648,8 @@ class SettingsNotifier extends Notifier<AppSettings> {
       immersivePlayerEnabled: playerEffects.immersive,
       lyricFontWeight: syncedLyricWeight,
       lyricFontSize: syncedLyricSize,
+      activeLyricColorIndex: syncedActiveColor,
+      idleLyricColorIndex: syncedIdleColor,
     );
     await _prefs.setString(_kThemeModeKey, rawMode);
     await _prefs.setInt(_kThemeSeedKey, rawSeed);
@@ -1508,6 +1682,15 @@ class SettingsNotifier extends Notifier<AppSettings> {
     }
     if (syncedLyricSize != null) {
       await _prefs.setDouble(_kLyricFontSizeKey, syncedLyricSize);
+    }
+    if (!identical(syncedActiveColor, _sentinel)) {
+      await _persistLyricColor(
+        _kActiveLyricColorKey,
+        syncedActiveColor as int?,
+      );
+    }
+    if (!identical(syncedIdleColor, _sentinel)) {
+      await _persistLyricColor(_kIdleLyricColorKey, syncedIdleColor as int?);
     }
     await _prefs.setBool(_kUseDynamicColorKey, rawDynamic);
     await _prefs.setString(_kLiquidGlassModeKey, syncedGlass.code);
@@ -1599,6 +1782,22 @@ class SettingsNotifier extends Notifier<AppSettings> {
     state = state.copyWith(showMiniLyrics: value);
   }
 
+  Future<void> setLyricMotionAlwaysOn(bool value) async {
+    await _prefs.setBool(_kLyricMotionAlwaysOnKey, value);
+    state = state.copyWith(lyricMotionAlwaysOn: value);
+  }
+
+  Future<void> setDesktopLyricSettings(DesktopLyricSettings value) async {
+    await _prefs.setString(_kDesktopLyricSettingsKey, value.encode());
+    state = state.copyWith(desktopLyricSettings: value);
+  }
+
+  Future<void> updateDesktopLyricSettings(
+    DesktopLyricSettings Function(DesktopLyricSettings current) update,
+  ) async {
+    await setDesktopLyricSettings(update(state.desktopLyricSettings));
+  }
+
   Future<void> setGrooveShiftEnabled(bool value) async {
     await _prefs.setBool(_kGrooveShiftEnabledKey, value);
     state = state.copyWith(grooveShiftEnabled: value);
@@ -1637,6 +1836,12 @@ final settingsProvider = NotifierProvider<SettingsNotifier, AppSettings>(
 
 bool readAllowMixWithOthersPreference(SharedPreferences preferences) =>
     preferences.getBool(_kAllowMixWithOthersKey) ?? false;
+
+/// Read before the router is built: the startup route has to be known while
+/// the first frame is still being assembled, and [settingsProvider] is not
+/// reachable from there.
+bool readOpenPlayerOnStartupPreference(SharedPreferences preferences) =>
+    preferences.getBool(_kOpenPlayerOnStartupKey) ?? true;
 
 String _encodeThemeMode(ThemeMode mode) {
   switch (mode) {

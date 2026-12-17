@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/services/desktop_lyric_service.dart';
 import '../../core/storage/settings_store.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/cover_image_source.dart';
@@ -80,6 +81,9 @@ class _AppShellState extends ConsumerState<AppShell>
   @override
   void initState() {
     super.initState();
+    // Keep the floating desktop lyric in sync even when the player page is
+    // closed; the controller installs its own provider listeners.
+    ref.read(desktopLyricControllerProvider);
     _toolbarRevealController = AnimationController(
       vsync: this,
       value: 1,
@@ -339,7 +343,8 @@ class _AppShellState extends ConsumerState<AppShell>
     final routeLocation = widget.routeLocation;
     if (location == '/player') return;
     final index = toolbarIndexFor(location);
-    if (index == 2) return;
+    // The player is a layer, not a tab: it never owns a remembered location.
+    if (index == playerTabIndex) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final memory = ref.read(tabLocationMemoryProvider);

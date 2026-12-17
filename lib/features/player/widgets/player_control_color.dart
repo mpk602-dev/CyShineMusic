@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/ui/cover_image_source.dart';
 import '../../../core/ui/artwork_colors.dart';
+import '../../../core/storage/settings_store.dart';
 import '../../../theme/app_motion.dart';
 import '../player_controller.dart';
 import 'player_palette.dart';
@@ -41,6 +42,28 @@ final playerArtworkColorsProvider = FutureProvider.autoDispose<ArtworkColors?>((
 final playerLyricInkProvider = Provider.autoDispose<Color?>((ref) {
   final colors = ref.watch(playerArtworkColorsProvider);
   return colors.hasError ? null : colors.valueOrNull?.lyricInk;
+});
+
+/// 用户在「歌曲选项」里选的正在播放歌词色；null 表示跟随默认取色。
+final activeLyricColorProvider = Provider<Color?>((ref) {
+  final index = ref.watch(
+    settingsProvider.select((s) => s.activeLyricColorIndex),
+  );
+  if (index == null || index < 0 || index >= kLyricColorPalette.length) {
+    return null;
+  }
+  return kLyricColorPalette[index];
+});
+
+/// 用户在「歌曲选项」里选的未播放歌词色；null 表示跟随默认取色。
+final idleLyricColorProvider = Provider<Color?>((ref) {
+  final index = ref.watch(
+    settingsProvider.select((s) => s.idleLyricColorIndex),
+  );
+  if (index == null || index < 0 || index >= kLyricColorPalette.length) {
+    return null;
+  }
+  return kLyricColorPalette[index];
 });
 
 /// Keeps the cover's hue while using dark ink in light mode and pale ink in

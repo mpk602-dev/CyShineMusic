@@ -104,7 +104,7 @@ class NativeBottomNavigation extends ConsumerWidget {
                 ref,
                 location,
                 routeLocation,
-                const ['/', '/songs', '/settings'][index],
+                const ['/', '/songs', '/daily', '/settings'][index],
               ),
               destinations: const [
                 NavigationDestination(
@@ -116,6 +116,11 @@ class NativeBottomNavigation extends ConsumerWidget {
                   icon: GlyphIcon(MusicActionGlyphs.musicLibrary),
                   selectedIcon: GlyphIcon(MusicActionGlyphs.musicLibrary),
                   label: '歌曲',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.auto_awesome_outlined),
+                  selectedIcon: Icon(Icons.auto_awesome_rounded),
+                  label: '每日',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.settings_outlined),

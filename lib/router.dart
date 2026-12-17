@@ -18,6 +18,11 @@ import 'features/playlists/online_playlist_import_page.dart';
 import 'features/playlists/playlist_detail_page.dart';
 import 'features/playlists/playlist_management_page.dart';
 import 'features/search/search_page.dart';
+import 'features/daily/daily_page.dart';
+import 'features/settings/qq_account_page.dart';
+import 'features/settings/qq_login_page.dart';
+import 'features/settings/wy_account_page.dart';
+import 'features/settings/wy_login_page.dart';
 import 'features/settings/settings_page.dart';
 import 'features/settings/settings_section.dart';
 import 'features/settings/webdav_sync_page.dart';
@@ -35,7 +40,21 @@ import 'theme/app_motion.dart';
 // a stable BuildContext after the router mounts.
 final rootNavigatorKey = GlobalKey<NavigatorState>();
 
-final appRouter = createAppRouter(navigatorKey: rootNavigatorKey);
+/// The route the app opens on. `main` sets this before the first frame, so a
+/// car unit can boot straight into the player. Anything reading [appRouter]
+/// earlier would lock in the default, hence the lazy getter below.
+String _startupLocation = '/';
+
+void configureStartupLocation(String location) {
+  _startupLocation = location;
+}
+
+GoRouter? _appRouter;
+
+GoRouter get appRouter => _appRouter ??= createAppRouter(
+  initialLocation: _startupLocation,
+  navigatorKey: rootNavigatorKey,
+);
 
 GoRouter createAppRouter({
   String initialLocation = '/',
@@ -317,6 +336,62 @@ GoRouter createAppRouter({
                         ),
                       ),
                       GoRoute(
+                        path: 'qq',
+                        pageBuilder: (context, state) => SettingsRoutePage(
+                          key: state.pageKey,
+                          origin: state.extra is SettingsContainerOrigin
+                              ? state.extra as SettingsContainerOrigin
+                              : null,
+                          child: _shellPageContent(
+                            state,
+                            child: const QqAccountPage(),
+                          ),
+                        ),
+                        routes: [
+                          GoRoute(
+                            path: 'login',
+                            pageBuilder: (context, state) => SettingsRoutePage(
+                              key: state.pageKey,
+                              origin: state.extra is SettingsContainerOrigin
+                                  ? state.extra as SettingsContainerOrigin
+                                  : null,
+                              child: _shellPageContent(
+                                state,
+                                child: const QqLoginPage(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      GoRoute(
+                        path: 'wy',
+                        pageBuilder: (context, state) => SettingsRoutePage(
+                          key: state.pageKey,
+                          origin: state.extra is SettingsContainerOrigin
+                              ? state.extra as SettingsContainerOrigin
+                              : null,
+                          child: _shellPageContent(
+                            state,
+                            child: const WyAccountPage(),
+                          ),
+                        ),
+                        routes: [
+                          GoRoute(
+                            path: 'login',
+                            pageBuilder: (context, state) => SettingsRoutePage(
+                              key: state.pageKey,
+                              origin: state.extra is SettingsContainerOrigin
+                                  ? state.extra as SettingsContainerOrigin
+                                  : null,
+                              child: _shellPageContent(
+                                state,
+                                child: const WyLoginPage(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      GoRoute(
                         path: 'equalizer',
                         pageBuilder: (context, state) => SettingsRoutePage(
                           key: state.pageKey,
@@ -341,6 +416,23 @@ GoRouter createAppRouter({
                       child: _shellPageContent(
                         state,
                         child: const DebugLogPage(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              StatefulShellBranch(
+                initialLocation: '/daily',
+                routes: [
+                  GoRoute(
+                    path: '/daily',
+                    pageBuilder: (context, state) => _fadeThroughPage(
+                      context,
+                      key: state.pageKey,
+                      extra: state.extra,
+                      child: _shellPageContent(
+                        state,
+                        child: const DailyPage(),
                       ),
                     ),
                   ),

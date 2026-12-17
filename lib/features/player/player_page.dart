@@ -85,7 +85,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           TopChromeRow(onOpenSongs: () => widget.onDismissRequested('/songs')),
           Expanded(
             child: showEmpty
-                ? const _EmptyPlayer()
+                ? _EmptyPlayer(
+                    onBrowse: () => widget.onDismissRequested('/songs'),
+                  )
                 : _NowPlayingBody(immersive: immersive),
           ),
         ],
@@ -372,7 +374,9 @@ class _NowPlayingBodyState extends ConsumerState<_NowPlayingBody> {
 }
 
 class _EmptyPlayer extends StatelessWidget {
-  const _EmptyPlayer();
+  const _EmptyPlayer({required this.onBrowse});
+
+  final VoidCallback onBrowse;
 
   @override
   Widget build(BuildContext context) {
@@ -397,6 +401,15 @@ class _EmptyPlayer extends StatelessWidget {
                 fontSize: 18,
                 fontWeight: FontWeight.w500,
               ),
+            ),
+            const SizedBox(height: 18),
+            // The app can now open on this screen, so it must offer a way out
+            // instead of being a dead end.
+            FilledButton.tonalIcon(
+              key: const ValueKey('empty-player-browse'),
+              onPressed: onBrowse,
+              icon: const Icon(Icons.library_music_outlined, size: 20),
+              label: const Text('去选歌'),
             ),
           ],
         ),

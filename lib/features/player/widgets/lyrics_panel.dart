@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/storage/settings_store.dart';
 import '../../../theme/app_motion.dart';
 import '../player_controller.dart';
 import 'karaoke_lyrics_view.dart';
+import 'lyric_motion_scope.dart';
 import 'player_layout.dart';
 import 'player_palette.dart';
 import 'track_change_switcher.dart';
@@ -92,36 +94,44 @@ class _LyricsPanelState extends ConsumerState<LyricsPanel> {
         ],
       );
     }
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    // The scope below this line re-enables motion for the lyric tree, so the
+    // document fade has to consult the same setting instead of the raw
+    // platform flag.
+    final alwaysOn = ref.watch(
+      settingsProvider.select((settings) => settings.lyricMotionAlwaysOn),
+    );
+    final reduceMotion = !alwaysOn && MediaQuery.disableAnimationsOf(context);
     final contentKey = ValueKey(transitionKey);
     // A document change only fades. Moving/scaling the whole masked viewport
     // made the outgoing and incoming blurred lyric lists expensive to draw.
-    return RepaintBoundary(
-      child: AnimatedSwitcher(
-        duration: reduceMotion
-            ? Duration.zero
-            : const Duration(milliseconds: 500),
-        reverseDuration: reduceMotion
-            ? Duration.zero
-            : const Duration(milliseconds: 200),
-        switchInCurve: const Cubic(0.4, 0, 0.2, 1),
-        switchOutCurve: const Cubic(0.4, 0, 0.2, 1),
-        layoutBuilder: (currentChild, previousChildren) => TrackChangeLayout(
-          expand: true,
-          currentChild: currentChild,
-          previousChildren: previousChildren,
+    return LyricMotionScope(
+      child: RepaintBoundary(
+        child: AnimatedSwitcher(
+          duration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 500),
+          reverseDuration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
+          switchInCurve: const Cubic(0.4, 0, 0.2, 1),
+          switchOutCurve: const Cubic(0.4, 0, 0.2, 1),
+          layoutBuilder: (currentChild, previousChildren) => TrackChangeLayout(
+            expand: true,
+            currentChild: currentChild,
+            previousChildren: previousChildren,
+          ),
+          transitionBuilder: (transitionChild, animation) {
+            final incoming = transitionChild.key == contentKey;
+            return FadeTransition(
+              opacity: animation,
+              child: LyricDocumentScope(
+                live: incoming,
+                child: RepaintBoundary(child: transitionChild),
+              ),
+            );
+          },
+          child: KeyedSubtree(key: contentKey, child: child),
         ),
-        transitionBuilder: (transitionChild, animation) {
-          final incoming = transitionChild.key == contentKey;
-          return FadeTransition(
-            opacity: animation,
-            child: LyricDocumentScope(
-              live: incoming,
-              child: RepaintBoundary(child: transitionChild),
-            ),
-          );
-        },
-        child: KeyedSubtree(key: contentKey, child: child),
       ),
     );
   }

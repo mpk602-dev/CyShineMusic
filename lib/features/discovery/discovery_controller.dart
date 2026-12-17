@@ -11,6 +11,7 @@ import '../../core/models/playlist_category.dart';
 import '../../core/models/playlist_info.dart';
 import '../../core/models/playlist_summary.dart';
 import '../../core/storage/settings_store.dart';
+import '../../core/storage/wy_cookie_store.dart';
 import '../../core/ui/cover_image_source.dart';
 import 'discovery_browse_cache.dart';
 
@@ -123,6 +124,11 @@ final leaderboardPreviewProvider =
       ref,
       key,
     ) async {
+      if (key.source == MusicSource.wy) {
+        // Signed in vs anonymous changes VIP metadata and the daily list, and
+        // also seeds [WySession] before the request leaves.
+        await ref.watch(wyCookieProvider.future);
+      }
       final boards = await ref.watch(
         leaderboardBoardsProvider(key.source).future,
       );
@@ -130,7 +136,44 @@ final leaderboardPreviewProvider =
         (item) => item.boardId == key.boardId,
         orElse: () => throw StateError('排行榜不存在'),
       );
-      return ref.watch(musicApiProvider).getLeaderboardPreview(board);
+      final api = ref.watch(musicApiProvider);
+      // A cold start on a car head unit often loses the first round-trip to a
+      // slow DNS / radio wake-up. Without a retry the provider keeps that
+      // single failure for the whole session and the card stays on
+      // 「预览加载失败」 until the app restarts, which reads like an outage.
+      var disposed = false;
+      ref.onDispose(() => disposed = true);
+      Object? lastError;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          return await api.getLeaderboardPreview(board);
+        } catch (error) {
+          lastError = error;
+          if (error is StateError || disposed) break;
+          if (attempt < 2) {
+            // A plain `Future.delayed` leaves a pending timer behind when the
+            // page is popped mid-backoff, which trips Flutter's timer check.
+            final completer = Completer<void>();
+            final timer = Timer(
+              // Radio wake-up on a head unit is slower than a phone's, so the
+              // backoff is generous: ~1s, then ~2.5s.
+              attempt == 0
+                  ? const Duration(seconds: 1)
+                  : const Duration(milliseconds: 2500),
+              () {
+                if (!completer.isCompleted) completer.complete();
+              },
+            );
+            ref.onDispose(() {
+              timer.cancel();
+              if (!completer.isCompleted) completer.complete();
+            });
+            await completer.future;
+            if (disposed) break;
+          }
+        }
+      }
+      throw lastError ?? StateError('排行榜预览失败');
     });
 
 class OnlinePlaylistKey {
@@ -159,7 +202,12 @@ class OnlinePlaylistKey {
 }
 
 final onlinePlaylistDetailProvider =
-    FutureProvider.family<PlaylistInfo, OnlinePlaylistKey>((ref, key) {
+    FutureProvider.family<PlaylistInfo, OnlinePlaylistKey>((ref, key) async {
+      if (key.source == MusicSource.wy) {
+        // Reload when the NetEase session changes: 每日推荐 and VIP-only
+        // metadata both depend on it.
+        await ref.watch(wyCookieProvider.future);
+      }
       final api = ref.watch(musicApiProvider);
       return api.getCollection(
         source: key.source,

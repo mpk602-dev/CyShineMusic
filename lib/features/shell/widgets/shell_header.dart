@@ -9,6 +9,7 @@ import '../../../core/ui/widgets/app_navigation_button.dart';
 import '../../../core/ui/widgets/batch_selection_button.dart';
 import '../../../core/ui/widgets/header_control_style.dart';
 import '../../../theme/app_motion.dart';
+import '../../daily/widgets/daily_source_switch.dart';
 import '../../settings/settings_section.dart';
 import '../../songs/songs_toolbar_state.dart';
 import '../../playlists/widgets/expanding_header_search.dart';
@@ -113,6 +114,8 @@ class ShellHeader extends ConsumerWidget {
       compact: compact,
       trailing: location == '/playlists'
           ? const PlaylistManagementMenu()
+          : location == '/daily'
+          ? const DailySourceSwitch()
           : null,
       fontSize: onlineCollectionDetail ? 18 : (compact ? 22 : null),
       leading: parentLocation != null || location == '/playlists/import'
@@ -135,6 +138,7 @@ class ShellHeader extends ConsumerWidget {
     final settingsSection = SettingsSection.fromLocation(location);
     if (settingsSection != null) return settingsSection.title;
     if (location == '/') return '发现';
+    if (location == '/daily') return '每日30首';
     if (location.startsWith('/discover/playlists/')) return '歌单详情';
     if (location.startsWith('/discover/leaderboards/')) {
       return location.split('/').length > 4 ? '榜单详情' : '排行榜';
@@ -145,6 +149,10 @@ class ShellHeader extends ConsumerWidget {
     if (location == '/songs/search') return '搜索本地歌曲';
     if (location == '/settings/sources') return '音源管理';
     if (location == '/settings/webdav') return 'WebDAV 同步';
+    if (location == '/settings/qq') return 'QQ 音乐账号';
+    if (location == '/settings/qq/login') return 'QQ 音乐登录';
+    if (location == '/settings/wy') return '网易云音乐账号';
+    if (location == '/settings/wy/login') return '网易云音乐登录';
     if (location == '/settings/equalizer') return '均衡器';
     switch (location) {
       case '/history':

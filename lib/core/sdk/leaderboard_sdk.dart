@@ -19,6 +19,7 @@ import 'playlist_adapters/kw_playlist_adapter.dart';
 import 'playlist_adapters/mg_playlist_adapter.dart';
 import 'playlist_sdk.dart';
 import 'qs_sdk.dart';
+import 'wy_sdk.dart';
 
 typedef LeaderboardJsonPoster =
     Future<dynamic> Function(
@@ -36,6 +37,20 @@ typedef LeaderboardPlaylistLoader =
 
 class LeaderboardSdk {
   const LeaderboardSdk._();
+
+  /// 伪榜单 id：QQ 音乐「每日30首」。它不是真实榜单，而是每天重建的
+  /// 「今日私享」歌单，接口和榜单完全不同，靠这个 id 分流。
+  static const txDailyBoardId = 'daily';
+
+  /// 「今日私享」歌单 id。登录用户有自己的 rid，这里用免登录也能读的公共
+  /// 那份；QQ 每天会把内容换成新的一批 30 首。
+  static const _txDailyDisstid = 8713687827;
+  static const _txDailyLimit = 30;
+
+  /// 伪榜单 id：网易云「每日推荐」。接口免登录也能返回当天的一批歌，
+  /// 登录后才会换成账号自己的那一份；这里不依赖登录，先保证能播。
+  static const wyDailyBoardId = 'daily';
+  static const _wyDailyLimit = 30;
 
   static final Uint8List _kwKey = Uint8List.fromList(const [
     112,
@@ -95,6 +110,18 @@ class LeaderboardSdk {
     LeaderboardJsonPoster? jsonPoster,
     LeaderboardPlaylistLoader? playlistLoader,
   }) {
+    if (source == MusicSource.tx && boardId == txDailyBoardId) {
+      return _getTxDaily(
+        maxTracks: maxTracks,
+        post: jsonPoster ?? _postJson,
+      );
+    }
+    if (source == MusicSource.wy && boardId == wyDailyBoardId) {
+      return _getWyDaily(
+        maxTracks: maxTracks,
+        post: jsonPoster ?? _postJson,
+      );
+    }
     final board = _findBoard(source, boardId);
     return switch (source) {
       MusicSource.wy => (playlistLoader ?? _loadPlaylist)(
@@ -217,6 +244,139 @@ class LeaderboardSdk {
       playCount: _int(info['listenNum']),
       trackCount: _int(info['totalNum']) ?? tracks.length,
     );
+  }
+
+  /// QQ 音乐「每日30首」。免登录可读：公共的「今日私享」歌单每天被换一批
+  /// 30 首，封面就是当天的日历图，所以连日期都不用自己算。
+  static Future<PlaylistInfo> _getTxDaily({
+    required int? maxTracks,
+    required LeaderboardJsonPoster post,
+  }) async {
+    const userAgent =
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/120.0 Safari/537.36';
+    final body = _decodeJson(
+      await post(
+        'https://u.y.qq.com/cgi-bin/musicu.fcg',
+        headers: const {'User-Agent': userAgent, 'Referer': 'https://y.qq.com/'},
+        body: {
+          'comm': {
+            'cv': 4747474,
+            'ct': 24,
+            'format': 'json',
+            'inCharset': 'utf-8',
+            'outCharset': 'utf-8',
+            'platform': 'yqq.json',
+            'needNewCode': 1,
+            'uin': 0,
+          },
+          'req_1': {
+            'module': 'music.srfDissInfo.aiDissInfo',
+            'method': 'uniform_get_Dissinfo',
+            'param': {
+              'disstid': _txDailyDisstid,
+              'userinfo': 1,
+              'tag': 1,
+              'orderlist': 1,
+              'song_begin': 0,
+              'song_num': _txDailyLimit,
+              'onlysonglist': 0,
+              'enc_host_uin': '',
+            },
+          },
+        },
+      ),
+    );
+    final request = body is Map ? body['req_1'] : null;
+    final data = request is Map ? request['data'] : null;
+    if (body is! Map || request is! Map || request['code'] != 0 ||
+        data is! Map) {
+      throw Exception('QQ 每日30首加载失败');
+    }
+    final info = data['dirinfo'] as Map? ?? const {};
+    final songs = (data['songlist'] as List? ?? const []).whereType<Map>();
+    final tracks = songs
+        .map(_parseTxTrack)
+        .whereType<MusicInfo>()
+        .toList(growable: false);
+    if (tracks.isEmpty) throw Exception('QQ 每日30首今天还没有内容');
+    final limit = _limit(maxTracks, fallback: _txDailyLimit, maximum: 300);
+    final intro = _text(info['desc']);
+    return PlaylistInfo(
+      id: txDailyBoardId,
+      name: '每日30首',
+      source: MusicSource.tx,
+      tracks: dedupeMusic(tracks.take(limit).toList(growable: false)),
+      coverUrl: _httpsImage(info['picurl']),
+      creator: 'QQ音乐',
+      description: intro == null
+          ? '每天凌晨更新，30 首为你挑选'
+          : '每天凌晨更新，30 首为你挑选\n$intro',
+      // 每日30首的 listenNum 是这份公共歌单的收听数（几百），挂在“次播放”
+      // 后面只会显得奇怪，元信息里留数量就够了。
+      trackCount: tracks.length,
+    );
+  }
+
+  /// 网易云「每日推荐」。`/api/v3/discovery/recommend/songs` 走的是老接口，
+  /// 不需要 weapi 加密，未登录也会返回一批当日推荐（约 30-40 首），所以我们
+  /// 只要截到 30 首即可，不强制登录。
+  static Future<PlaylistInfo> _getWyDaily({
+    required int? maxTracks,
+    required LeaderboardJsonPoster post,
+  }) async {
+    // Anonymous calls answer a generic pool ("热门推荐"), which is why the list
+    // never matches what the phone app shows. With `MUSIC_U` the same endpoint
+    // returns the account's own 每日推荐, so the session is attached whenever
+    // one exists.
+    final signedIn = WySession.isLoggedIn;
+    var usedSession = signedIn;
+    var tracks = await _fetchWyDaily(post, cookie: signedIn);
+    if (tracks.isEmpty && signedIn) {
+      // A stale session can answer 301/500; fall back so the tab still opens.
+      usedSession = false;
+      tracks = await _fetchWyDaily(post, cookie: false);
+    }
+    if (tracks.isEmpty) throw Exception('网易云每日推荐今天还没有内容');
+    final limit = _limit(maxTracks, fallback: _wyDailyLimit, maximum: 300);
+    final picked = tracks.take(limit).toList(growable: false);
+    return PlaylistInfo(
+      id: wyDailyBoardId,
+      name: '每日30首',
+      source: MusicSource.wy,
+      tracks: dedupeMusic(picked),
+      coverUrl: _httpsImage(picked.first.meta.picUrl),
+      creator: '网易云音乐',
+      description: usedSession
+          ? '每天凌晨更新，为你挑选'
+          : '公共推荐（未登录时与 App 的每日推荐不同步）',
+      trackCount: tracks.length,
+    );
+  }
+
+  /// One round-trip to the daily-recommend endpoint. Returns an empty list on
+  /// any failure so the caller can decide whether to retry.
+  static Future<List<MusicInfo>> _fetchWyDaily(
+    LeaderboardJsonPoster post, {
+    required bool cookie,
+  }) async {
+    try {
+      final raw = _decodeJson(
+        await post(
+          'https://music.163.com/api/v3/discovery/recommend/songs',
+          headers: WySession.headers(withCookie: cookie),
+        ),
+      );
+      final data = raw is Map ? raw['data'] : null;
+      if (raw is! Map || raw['code'] != 200 || data is! Map) return const [];
+      final songs = (data['dailySongs'] as List? ?? const []).whereType<Map>();
+      return songs
+          .map(PlaylistSdk.parseWySong)
+          .whereType<MusicInfo>()
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
   }
 
   static MusicInfo? _parseTxTrack(Map item) {

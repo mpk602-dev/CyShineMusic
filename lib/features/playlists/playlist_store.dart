@@ -13,6 +13,11 @@ import 'playlist_models.dart';
 
 const String localPlaylistsStorageKey = 'local_playlists_v1';
 
+/// The one playlist the player's heart writes to. Fixed id so every install
+/// converges on the same record; the name is only ever shown to the user.
+const String favoritePlaylistId = 'liked';
+const String favoritePlaylistName = '我的收藏';
+
 class PlaylistStoreException implements Exception {
   const PlaylistStoreException(this.message);
 
@@ -30,6 +35,53 @@ class LocalPlaylistNotifier extends Notifier<List<LocalPlaylist>> {
   List<LocalPlaylist> build() {
     _prefs = ref.read(sharedPreferencesProvider);
     return _decodeStoredPlaylists(_prefs.get(localPlaylistsStorageKey));
+  }
+
+  /// Created on the first heart tap, not up front: someone who never uses the
+  /// heart should never find an empty extra playlist in their library.
+  Future<LocalPlaylist> _ensureFavorite() async {
+    final existing = favorite;
+    if (existing != null) return existing;
+    final now = DateTime.now();
+    final playlist = LocalPlaylist(
+      id: favoritePlaylistId,
+      name: favoritePlaylistName,
+      tracks: const [],
+      createdAt: now,
+      updatedAt: now,
+    );
+    state = List<LocalPlaylist>.unmodifiable([playlist, ...state]);
+    await _persist();
+    return playlist;
+  }
+
+  LocalPlaylist? get favorite {
+    for (final playlist in state) {
+      if (playlist.id == favoritePlaylistId) return playlist;
+    }
+    return null;
+  }
+
+  /// Whether [music] is already in 我的收藏.
+  bool isLiked(MusicInfo music) {
+    final playlist = favorite;
+    if (playlist == null) return false;
+    final key = PlaylistTrack.fromMusicInfo(music).identityKey;
+    return playlist.tracks.any((track) => track.identityKey == key);
+  }
+
+  /// Adds or removes [music] from 我的收藏. Returns the new liked state.
+  Future<bool> toggleLike(MusicInfo music) async {
+    final key = PlaylistTrack.fromMusicInfo(music).identityKey;
+    final playlist = favorite;
+    if (playlist != null &&
+        playlist.tracks.any((track) => track.identityKey == key)) {
+      await removeTracks(playlist.id, [key]);
+      return false;
+    }
+    final target = playlist ?? await _ensureFavorite();
+    await addMusic(target.id, music);
+    return isLiked(music);
   }
 
   LocalPlaylist? byId(String id) {
@@ -55,6 +107,7 @@ class LocalPlaylistNotifier extends Notifier<List<LocalPlaylist>> {
   }
 
   Future<bool> rename(String id, String name) async {
+    if (id == favoritePlaylistId) return false;
     final index = state.indexWhere((playlist) => playlist.id == id);
     if (index < 0) return false;
     final normalizedName = _validatedUniqueName(name, excludingId: id);
@@ -71,6 +124,8 @@ class LocalPlaylistNotifier extends Notifier<List<LocalPlaylist>> {
   }
 
   Future<bool> delete(String id) async {
+    // 我的收藏 is the player's target; deleting it would orphan the heart.
+    if (id == favoritePlaylistId) return false;
     final next = state.where((playlist) => playlist.id != id).toList();
     if (next.length == state.length) return false;
     state = List<LocalPlaylist>.unmodifiable(next);

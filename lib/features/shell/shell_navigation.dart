@@ -61,6 +61,15 @@ void openPlayer(BuildContext context, {required String returnLocation}) {
 
 /// Both navigation styles use the original logical tab indices (0, 1, 3),
 /// regardless of where their buttons are displayed.
+/// The retained navigators are ordered 发现 / 歌曲 / 设置 / 每日, so the last
+/// two dock slots do not line up with the branch indices they switch to.
+int shellBranchForTab(int tabIndex) => switch (tabIndex) {
+  songsTabIndex => 1,
+  settingsTabIndex => 2,
+  dailyTabIndex => 3,
+  _ => 0,
+};
+
 void navigateToShellTab(
   BuildContext context,
   WidgetRef ref,
@@ -73,7 +82,7 @@ void navigateToShellTab(
   final switchesTab = toolbarIndexFor(location) != targetIndex;
   final navigation = ShellTabNavigationScope.maybeOf(context);
   if (switchesTab && navigation != null) {
-    navigation.goBranch(targetIndex == 3 ? 2 : targetIndex);
+    navigation.goBranch(shellBranchForTab(targetIndex));
     return;
   }
   final target = switchesTab

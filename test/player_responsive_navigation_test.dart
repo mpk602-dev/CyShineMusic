@@ -66,6 +66,117 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the player heart toggles 我的收藏 in place', (tester) async {
+    final music = MusicInfo.fromJson({
+      'id': 'like-a',
+      'name': '收藏测试',
+      'singer': '歌手',
+      'source': MusicSource.tx.code,
+      'meta': {
+        'songId': 'like-a',
+        'albumName': '专辑',
+        'qualitys': [
+          {'type': Quality.k320.code, 'size': '9.48 MB'},
+        ],
+      },
+    });
+    await _pumpPlayer(
+      tester,
+      size: const Size(1080, 608),
+      currentMusic: music,
+      track: const PlayerTrack(
+        id: 'tx:like-a:remote',
+        kind: PlayerTrackKind.remote,
+        title: '收藏测试',
+        artist: '歌手',
+        album: '专辑',
+        sourceLabel: 'QQ',
+        qualityLabel: '320k',
+      ),
+    );
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(PlayerPage)),
+    );
+    final heart = find.byKey(const ValueKey('player-like-button'));
+    expect(heart, findsOneWidget);
+    expect(
+      find.descendant(
+        of: heart,
+        matching: find.byIcon(Icons.favorite_border_rounded),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(heart);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(container.read(localPlaylistsProvider).first.tracks, hasLength(1));
+    expect(
+      find.descendant(of: heart, matching: find.byIcon(Icons.favorite_rounded)),
+      findsOneWidget,
+    );
+
+    await tester.tap(heart);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(container.read(localPlaylistsProvider).first.tracks, isEmpty);
+    expect(
+      find.descendant(
+        of: heart,
+        matching: find.byIcon(Icons.favorite_border_rounded),
+      ),
+      findsOneWidget,
+    );
+
+    // Let the toast timers expire before the test ends.
+    await tester.pump(const Duration(seconds: 4));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('opening on /player shows the now-playing screen', (
+    tester,
+  ) async {
+    final harness = await _pumpRoutedApp(tester, initialLocation: '/player');
+
+    expect(harness.router.routeInformationProvider.value.uri.path, '/player');
+    final player = tester.widget<PlayerPage>(find.byType(PlayerPage));
+    expect(player.active, isTrue);
+    expect(player.returnLocation, '/songs');
+    expect(tester.takeException(), isNull);
+
+    // Back must still leave the player for the remembered tab.
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await _pumpUi(tester);
+    expect(harness.router.routeInformationProvider.value.uri.path, '/songs');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('player top bar offers both 每日30首 shortcuts', (tester) async {
+    await _pumpPlayer(
+      tester,
+      size: const Size(1080, 608),
+      track: const PlayerTrack(
+        id: 'tx:daily-shortcut',
+        kind: PlayerTrackKind.remote,
+        title: '每日入口测试',
+        artist: '测试歌手',
+        album: '测试专辑',
+        sourceLabel: 'QQ',
+        qualityLabel: '320k',
+      ),
+    );
+
+    // The sleep timer moved to Settings; the shortcut pair took its slot.
+    expect(
+      find.byKey(const ValueKey('player-sleep-timer-button')),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('player-daily-tx')), findsOneWidget);
+    expect(find.byKey(const ValueKey('player-daily-wy')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'compact remote player moves quality and source into the cover menu',
     (tester) async {

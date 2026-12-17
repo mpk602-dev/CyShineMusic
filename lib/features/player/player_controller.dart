@@ -648,6 +648,8 @@ class PlayerController extends StateNotifier<PlayerState>
         if (resolvedQuality == selectedQuality) ...excludedSourceIds,
         ...fallback.attemptedSourceIds,
       };
+      // The log line below already records `resolverSource` and `quality`, so
+      // a degraded fallback is visible there without a banner over the player.
       final coverUrl = await coverFuture;
       if (!identical(_requestToken, token)) return false;
 

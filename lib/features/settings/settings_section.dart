@@ -48,7 +48,11 @@ String? settingsParentLocation(String location) {
   if (SettingsSection.fromLocation(location) != null) return '/settings';
   return switch (location) {
     '/settings/sources' ||
-    '/settings/webdav' => SettingsSection.network.location,
+    '/settings/webdav' ||
+    '/settings/qq' ||
+    '/settings/wy' => SettingsSection.network.location,
+    '/settings/qq/login' => '/settings/qq',
+    '/settings/wy/login' => '/settings/wy',
     '/settings/equalizer' => SettingsSection.playback.location,
     '/debug' => SettingsSection.debug.location,
     _ => null,

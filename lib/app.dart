@@ -17,6 +17,7 @@ import 'core/services/permission_service.dart';
 import 'core/services/saf_storage.dart';
 import 'core/services/storage_location.dart';
 import 'core/storage/settings_store.dart';
+import 'core/storage/wy_cookie_store.dart';
 import 'core/sync/webdav_sync_controller.dart';
 import 'core/ui/app_toast.dart';
 import 'core/ui/widgets/prism_environment.dart';
@@ -85,6 +86,7 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
       ref.read(playerControllerProvider.notifier);
       if (Platform.isAndroid) ref.read(musicHomeWidgetSyncProvider);
       unawaited(_initializeLocalLibrary());
+      unawaited(_verifyWySession());
     });
   }
 
@@ -94,6 +96,29 @@ class _CyShineMusicAppState extends ConsumerState<CyShineMusicApp>
     if (Platform.isAndroid) _audioIntentChannel.setMethodCallHandler(null);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  /// Asks NetEase whether the stored session still works, once per launch.
+  /// Runs after the first frame: a dead cookie used to be invisible, and the
+  /// daily list quietly became the public pool.
+  Future<void> _verifyWySession() async {
+    try {
+      final justExpired = await ref
+          .read(wyCookieProvider.notifier)
+          .verifySession(force: true);
+      if (!mounted || !justExpired) return;
+      final context = rootNavigatorKey.currentContext;
+      if (context == null || !context.mounted) return;
+      showAppToast(
+        context,
+        '网易云登录已失效，每日推荐已改用公共推荐。可在「设置 → 网易云音乐」重新扫码',
+        type: AppToastType.warning,
+        position: AppToastPosition.topCenter,
+        duration: const Duration(seconds: 6),
+      );
+    } catch (_) {
+      // A failed check must never affect startup.
+    }
   }
 
   Future<void> _initializeLocalLibrary() async {

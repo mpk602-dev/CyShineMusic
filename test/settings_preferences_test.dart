@@ -67,6 +67,7 @@ void main() {
       expect(settings.showMiniLyrics, isTrue);
       expect(settings.allowMixWithOthers, isFalse);
       expect(settings.autoPlayOnStartup, isFalse);
+      expect(settings.openPlayerOnStartup, isTrue);
       expect(settings.grooveShiftEnabled, isFalse);
       expect(settings.bluetoothLyricEnabled, isFalse);
       expect(settings.bluetoothFullLyricEnabled, isFalse);
@@ -330,6 +331,21 @@ void main() {
     expect(restored.read(settingsProvider).autoPlayOnStartup, isTrue);
   });
 
+  test('opening the player on startup survives a restart and a reset', () async {
+    final prefs = await SharedPreferences.getInstance();
+    expect(readOpenPlayerOnStartupPreference(prefs), isTrue);
+    final container = _settingsContainer(prefs);
+    final notifier = container.read(settingsProvider.notifier);
+
+    await notifier.setOpenPlayerOnStartup(false);
+    container.dispose();
+
+    expect(readOpenPlayerOnStartupPreference(prefs), isFalse);
+    final restored = _settingsContainer(prefs);
+    addTearDown(restored.dispose);
+    expect(restored.read(settingsProvider).openPlayerOnStartup, isFalse);
+  });
+
   testWidgets('bluetooth lyric warning is shown only on first enable', (
     tester,
   ) async {
@@ -494,6 +510,7 @@ void main() {
       expect(find.text('浏览U盘'), findsOneWidget);
       expect(find.text('添加 U 盘文件夹'), findsOneWidget);
       expect(find.text('下载位置'), findsOneWidget);
+      expect(find.text('清理缓存'), findsOneWidget);
       await pumpSection(SettingsSection.about);
       expect(find.text('检查更新'), findsOneWidget);
       expect(tester.takeException(), isNull);

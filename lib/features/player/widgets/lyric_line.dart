@@ -173,13 +173,26 @@ class LyricLineTile extends ConsumerWidget {
       settingsProvider.select((settings) => settings.lyricViewBlurDisabled),
     );
     final secondaryWeight = lyricSecondaryFontWeight(font.weight);
-    final ink = Theme.of(context).brightness == Brightness.dark
+    final fallbackInk = Theme.of(context).brightness == Brightness.dark
         ? Colors.white
         : ref.watch(playerLyricInkProvider) ?? const Color(0xFF050F19);
+    // 用户在「歌曲选项」里选的颜色优先；未选时沿用原来的取色逻辑。
+    final selectedInk = active
+        ? ref.watch(activeLyricColorProvider)
+        : ref.watch(idleLyricColorProvider);
+    final ink = selectedInk ?? fallbackInk;
+    // 自定义纯色直接按选中色显示（不再叠加淡化 alpha），
+    // 默认取色沿用原来的聚焦透明度渐变。
+    final mainInk = selectedInk != null
+        ? ink
+        : ink.withValues(alpha: line.hasWordTiming || active ? 1 : 0.3);
+    final subInk = selectedInk != null
+        ? ink
+        : ink.withValues(alpha: active && !line.hasWordTiming ? 1 : 0.3);
     // Fixed metrics keep line breaks and row heights stable on focus changes.
     // Color, focus scale and per-character lift only affect painting.
     final mainStyle = TextStyle(
-      color: ink.withValues(alpha: line.hasWordTiming || active ? 1 : 0.3),
+      color: mainInk,
       fontFamilyFallback: kPlayerFontFallback,
       fontSize: font.size,
       fontWeight: FontWeight(font.weight.round()),
@@ -188,7 +201,7 @@ class LyricLineTile extends ConsumerWidget {
       letterSpacing: 0,
     );
     final subStyle = TextStyle(
-      color: ink.withValues(alpha: active && !line.hasWordTiming ? 1 : 0.3),
+      color: subInk,
       fontFamilyFallback: kPlayerFontFallback,
       fontSize: lyricTranslationFontSize(font.size),
       fontWeight: FontWeight(secondaryWeight.round()),

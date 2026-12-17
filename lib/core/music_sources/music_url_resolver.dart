@@ -6,10 +6,14 @@ import '../models/music_info.dart';
 import '../models/music_url.dart';
 import '../services/app_logger.dart';
 import '../storage/apple_music_card_store.dart';
+import '../storage/wy_cookie_store.dart';
+import '../storage/tx_cookie_store.dart';
 import 'music_source_controller.dart';
 import 'music_source_models.dart';
 import 'music_source_runtime.dart';
 import 'music_source_store.dart';
+import 'builtin_tx_source.dart';
+import 'builtin_wy_source.dart';
 import 'apple_music_resolver.dart';
 
 typedef MusicSourceUrlConsumer<T> =
@@ -34,10 +38,19 @@ abstract interface class MusicUrlResolver {
 }
 
 class LocalMusicUrlResolver implements MusicUrlResolver {
-  const LocalMusicUrlResolver(this._ref, [this._appleMusicSelection]);
+  const LocalMusicUrlResolver(
+    this._ref, [
+    this._appleMusicSelection,
+    this._builtinResolver,
+  ]);
 
   final Ref _ref;
   final Future<AppleMusicService>? _appleMusicSelection;
+
+  /// Last-resort URL resolver that does not depend on a user script. Only used
+  /// after every enabled script has failed for the track.
+  final Future<MusicUrl?> Function(MusicInfo music, Quality quality)?
+  _builtinResolver;
 
   @override
   Future<MusicUrl> resolve({
@@ -62,13 +75,21 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
       );
     }
     final sourceState = await _ref.read(musicSourceControllerProvider.future);
-    final enabled = sourceState.enabledRecords;
-    if (enabled.isEmpty) {
-      throw const MusicSourceRuntimeException('请先在设置中导入并启用音源');
-    }
+    final builtin = builtinRecordFor(music.source);
     final candidates = sourceState.enabledFor(music.source);
     if (candidates.isEmpty) {
-      throw MusicSourceRuntimeException('已启用的音源均不支持${music.source.label}');
+      // No script for this platform: the built-in resolver is still a usable
+      // source, so ask it for its ceiling instead of refusing to play.
+      if (builtin == null) {
+        if (sourceState.enabledRecords.isEmpty) {
+          throw const MusicSourceRuntimeException('请先在设置中导入并启用音源');
+        }
+        throw MusicSourceRuntimeException('已启用的音源均不支持${music.source.label}');
+      }
+      return highestMusicSourceQuality(
+        sourceQualities: builtin.qualitiesFor(music.source),
+        trackQualities: music.sortedQualities.map((item) => item.type),
+      );
     }
     return highestMusicSourceQuality(
       sourceQualities: candidates.expand(
@@ -100,13 +121,14 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
       );
     }
     final sourceState = await _ref.read(musicSourceControllerProvider.future);
-    if (sourceState.enabledRecords.isEmpty) {
-      throw const MusicSourceRuntimeException('请先在设置中导入并启用音源');
-    }
     final supported = sourceState.enabledFor(music.source);
-    if (supported.isEmpty) {
+    if (supported.isEmpty && builtinRecordFor(music.source) == null) {
+      if (sourceState.enabledRecords.isEmpty) {
+        throw const MusicSourceRuntimeException('请先在设置中导入并启用音源');
+      }
       throw MusicSourceRuntimeException('已启用的音源均不支持${music.source.label}');
     }
+    // Empty here is fine: the loop below is skipped and `_useBuiltin` answers.
     final sources = supported;
 
     final failures = <MusicSourceAttemptFailure>[];
@@ -117,6 +139,7 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
       ),
     );
     final scripts = <String, String>{};
+    outer:
     for (final resolvedQuality in qualityCandidates) {
       final attemptedSourceIds = <String>[];
       for (final source in sources) {
@@ -190,15 +213,92 @@ class LocalMusicUrlResolver implements MusicUrlResolver {
           if (isCancelled?.call() ?? false) {
             throw const MusicSourceFallbackCancelledException();
           }
+          // A script whose upstream host is unreachable will burn the whole
+          // request timeout on every remaining script. Stop after the first
+          // transport failure and let the built-in resolver have a turn.
+          if (!consumerStarted && _isTransportFailure(error)) break outer;
         }
       }
     }
+    final builtin = await _useBuiltin(
+      music: music,
+      qualityCandidates: qualityCandidates,
+      use: use,
+      isCancelled: isCancelled,
+    );
+    if (builtin != null) return builtin;
     throw MusicSourceFallbackException(failures);
+  }
+
+  /// Tries the in-app resolver for platforms that ship one, so a stale script
+  /// degrades that platform instead of silencing it. Failures here are logged
+  /// but never replace the script failures already collected.
+  ///
+  /// [builtinRecordFor] decides which platforms qualify; the injected closure
+  /// is expected to answer null for anything it does not cover.
+  Future<MusicSourceFallbackResult<T>?> _useBuiltin<T>({
+    required MusicInfo music,
+    required List<Quality> qualityCandidates,
+    required MusicSourceUrlConsumer<T> use,
+    bool Function()? isCancelled,
+  }) async {
+    final resolve = _builtinResolver;
+    final record = builtinRecordFor(music.source);
+    if (resolve == null || record == null) return null;
+    for (final quality in qualityCandidates) {
+      if (isCancelled?.call() ?? false) return null;
+      MusicUrl? url;
+      try {
+        url = await resolve(music, quality);
+      } catch (error, stackTrace) {
+        await AppLogger.write(
+          'music-source',
+          'builtin failed quality=${quality.code} song=${music.name}: $error\n'
+          '$stackTrace',
+        );
+        continue;
+      }
+      if (url == null || url.url.trim().isEmpty) continue;
+      try {
+        final value = await use(record, url);
+        await AppLogger.write(
+          'music-source',
+          'builtin fallback hit song=${music.name} '
+              'quality=${url.type?.code ?? quality.code}',
+        );
+        return MusicSourceFallbackResult(
+          source: record,
+          value: value,
+          attemptedSourceIds: [record.id],
+        );
+      } catch (error, stackTrace) {
+        if (error is MusicSourceFallbackCancelledException) rethrow;
+        await AppLogger.write(
+          'music-source',
+          'builtin consumer failed song=${music.name}: $error\n$stackTrace',
+        );
+        if (isCancelled?.call() ?? false) return null;
+      }
+    }
+    return null;
   }
 }
 
-class MusicSourceFallbackResult<T> {
-  const MusicSourceFallbackResult({
+/// Whether [error] looks like a transport problem (DNS, refused connection,
+/// timeout) rather than the script answering with a bad result. Used to stop
+/// walking sibling scripts once the path to a host is clearly dead.
+final _transportFailurePattern = RegExp(
+  r'failed host lookup|socketexception|connection (errored|error|refused|reset|'
+  r'closed|abort|timed out|timeout)|network is unreachable|no route to host|'
+  r'no address associated|software caused connection abort|timed out|timeout|'
+  r'handshake|超时|网络|无法连接',
+  caseSensitive: false,
+);
+
+bool _isTransportFailure(Object error) =>
+    _transportFailurePattern.hasMatch(error.toString());
+
+class MusicSourceFallbackResult<T> {  const MusicSourceFallbackResult({
     required this.source,
     required this.value,
     this.attemptedSourceIds = const [],
@@ -301,8 +401,40 @@ List<Quality> rankMusicSourceQualities(Iterable<Quality> qualities) {
   ];
 }
 
+/// Source record for a platform that ships an in-app resolver. Null means the
+/// platform has none, and the fallback is skipped entirely.
+MusicSourceRecord? builtinRecordFor(MusicSource source) => switch (source) {
+  MusicSource.tx => BuiltinTxSource.record,
+  MusicSource.wy => BuiltinWySource.record,
+  _ => null,
+};
+
+/// The built-in fallback, bound to whatever QQ session is stored. Reading the
+/// cookie lazily keeps the resolver usable before the store has finished
+/// loading, and picks up a login made while the app is running.
+Future<MusicUrl?> _builtinWithSession(
+  Ref ref,
+  MusicInfo music,
+  Quality quality,
+) async {
+  switch (music.source) {
+    case MusicSource.tx:
+      final cookie = await ref.read(txCookieProvider.future);
+      return BuiltinTxSource.resolve(music, quality, cookie: cookie);
+    case MusicSource.wy:
+      final cookie = await ref.read(wyCookieProvider.future);
+      return BuiltinWySource.resolve(music, quality, cookie: cookie?.raw);
+    default:
+      return null;
+  }
+}
+
 final musicUrlResolverProvider = Provider<MusicUrlResolver>(
-  LocalMusicUrlResolver.new,
+  (ref) => LocalMusicUrlResolver(
+    ref,
+    null,
+    (music, quality) => _builtinWithSession(ref, music, quality),
+  ),
 );
 
 MusicUrlResolver readMusicUrlResolverForTrack(Ref ref, MusicSource source) {
@@ -312,5 +444,9 @@ MusicUrlResolver readMusicUrlResolverForTrack(Ref ref, MusicSource source) {
   }
   // Read together with MusicApi so audio and metadata share the service even
   // if the user changes it during HLS preparation or metadata embedding.
-  return LocalMusicUrlResolver(ref, ref.read(appleMusicServiceProvider.future));
+  return LocalMusicUrlResolver(
+    ref,
+    ref.read(appleMusicServiceProvider.future),
+    (music, quality) => _builtinWithSession(ref, music, quality),
+  );
 }

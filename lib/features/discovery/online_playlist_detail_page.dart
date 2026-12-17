@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:prism_ui/prism_ui.dart' as prism;
 
 import '../../core/api/music_api.dart';
@@ -17,13 +18,17 @@ import '../../core/models/online_collection_kind.dart';
 import '../../core/models/playlist_info.dart';
 import '../../core/models/playlist_summary.dart';
 import '../../core/services/app_logger.dart';
+import '../../core/sdk/leaderboard_sdk.dart';
 import '../../core/storage/settings_store.dart';
+import '../../core/sdk/wy_session_check.dart';
+import '../../core/storage/wy_cookie_store.dart';
 import '../../core/ui/app_toast.dart';
 import '../../core/ui/app_refresh_indicator.dart';
 import '../../core/ui/app_scrollbar.dart';
 import '../../core/ui/cover_placeholder.dart';
 import '../../core/ui/car_display_layout.dart';
 import '../../core/ui/container_transform.dart';
+import '../../core/ui/daily_calendar_cover.dart';
 import '../../core/ui/route_settle.dart';
 import '../../core/ui/widgets/batch_selection_button.dart';
 import '../downloads/download_history_store.dart';
@@ -32,6 +37,7 @@ import '../music_sources/music_source_action_guard.dart';
 import '../player/player_controller.dart';
 import '../playlists/playlist_models.dart';
 import '../playlists/playlist_store.dart';
+import '../playlists/online_queue.dart';
 import '../playlists/widgets/immersive_playlist_chrome.dart';
 import '../playlists/widgets/add_music_to_playlist.dart';
 import '../playlists/widgets/playlist_detail_actions.dart';
@@ -48,12 +54,18 @@ class OnlinePlaylistDetailPage extends ConsumerStatefulWidget {
     required this.playlistId,
     this.kind = OnlineCollectionKind.playlist,
     this.summary,
+    this.headerTrailing,
   });
 
   final MusicSource source;
   final String playlistId;
   final OnlineCollectionKind kind;
   final PlaylistSummary? summary;
+
+  /// Sits between the title and the search button. The daily page uses it for
+  /// the platform switch, which has nowhere else to live: `/daily` is a
+  /// full-bleed detail page and the shell header is suppressed there.
+  final Widget? headerTrailing;
 
   @override
   ConsumerState<OnlinePlaylistDetailPage> createState() =>
@@ -280,7 +292,7 @@ class _OnlinePlaylistDetailPageState
       tracks: selected,
       trackCount: selected.length,
     );
-    final queue = _onlinePlaylistQueue(selection, kind: widget.kind);
+    final queue = onlinePlaylistQueue(selection, kind: widget.kind);
     if (queue.isEmpty) return false;
     return _playQueue(selection, queue.first);
   }
@@ -335,6 +347,7 @@ class _OnlinePlaylistDetailPageState
             : '搜索${widget.kind.label}中的歌曲',
         tooltip: '搜索${widget.kind.label}歌曲',
         actions: [
+          if (!forHero) ?widget.headerTrailing,
           if (saved != null && widget.kind == OnlineCollectionKind.playlist)
             ImmersiveTopIconButton(
               tooltip: '随机播放',
@@ -348,6 +361,24 @@ class _OnlinePlaylistDetailPageState
       ),
     );
   }
+
+  /// Anonymous daily recommendations come from a public pool, so the list
+  /// disagrees with the phone app. Say it out loud instead of letting the user
+  /// think the tab is broken.
+  bool get _wyDailyNeedsLogin {
+    if (widget.source != MusicSource.wy) return false;
+    if (widget.playlistId != LeaderboardSdk.wyDailyBoardId) return false;
+    final loggedIn =
+        ref.watch(wyCookieProvider).valueOrNull?.isLoggedIn ?? false;
+    final expired =
+        ref.watch(wySessionValidityProvider) == WySessionValidity.expired;
+    return !loggedIn || expired;
+  }
+
+  /// Distinguishes "never signed in" from "the session died", so the banner can
+  /// name the real cause instead of asking the user to log in again blindly.
+  bool get _wyDailySessionExpired =>
+      ref.watch(wySessionValidityProvider) == WySessionValidity.expired;
 
   @override
   Widget build(BuildContext context) {
@@ -474,12 +505,14 @@ class _OnlinePlaylistDetailPageState
             trackCount: visibleTracks.length,
           )
         : playlist;
-    final queue = _onlinePlaylistQueue(playbackPlaylist, kind: widget.kind);
+    final queue = onlinePlaylistQueue(playbackPlaylist, kind: widget.kind);
 
-    final artworkProvider = networkPlaylistArtworkProvider(
-      playlist.coverUrl,
-      size: _summary == null ? 1200 : discoveryPlaylistArtworkSize,
-    );
+    final artworkProvider =
+        _dailyCalendarArtwork(widget.source, widget.playlistId) ??
+        networkPlaylistArtworkProvider(
+          playlist.coverUrl,
+          size: _summary == null ? 1200 : discoveryPlaylistArtworkSize,
+        );
     final wide = playlistDetailUsesWideLayout(
       context,
       carPadModeEnabled: carPadModeEnabled,
@@ -599,6 +632,16 @@ class _OnlinePlaylistDetailPageState
                                 }
                               }
                             : null,
+                      ),
+                    ),
+                  if (_wyDailyNeedsLogin)
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                      sliver: SliverToBoxAdapter(
+                        child: _WyDailyLoginHint(
+                          expired: _wyDailySessionExpired,
+                          onLogin: () => context.push('/settings/wy'),
+                        ),
                       ),
                     ),
                   SliverToBoxAdapter(
@@ -849,8 +892,8 @@ class _OnlinePlaylistDetailPageState
     );
     if (!available || !mounted) return false;
 
-    final queue = _onlinePlaylistQueue(playlist, kind: widget.kind);
-    final entry = _matchingQueueEntry(queue, selectedEntry);
+    final queue = onlinePlaylistQueue(playlist, kind: widget.kind);
+    final entry = matchingQueueEntry(queue, selectedEntry);
     if (entry == null) return false;
     final player = ref.read(playerControllerProvider.notifier);
     if (!replaceQueue) {
@@ -1051,10 +1094,12 @@ class _DetailError extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final item = summary;
-    final artworkProvider = networkPlaylistArtworkProvider(
-      item?.coverUrl,
-      size: discoveryPlaylistArtworkSize,
-    );
+    final artworkProvider =
+        _dailyCalendarArtwork(source, playlistId) ??
+        networkPlaylistArtworkProvider(
+          item?.coverUrl,
+          size: discoveryPlaylistArtworkSize,
+        );
     final wide = playlistDetailUsesWideLayout(
       context,
       carPadModeEnabled: carPadModeEnabled,
@@ -1394,6 +1439,20 @@ String _summaryMetadata(PlaylistSummary summary) {
   ].join(' · ');
 }
 
+/// 每日30首 has no real artwork upstream: QQ answers with a flat black
+/// calendar bitmap, which also drags the sampled page palette down to one dark
+/// tone. Painting the calendar in-app keeps the palette in a known range and
+/// lets it follow the month. Any other list keeps the platform artwork.
+ImageProvider<Object>? _dailyCalendarArtwork(
+  MusicSource source,
+  String playlistId,
+) {
+  if (source != MusicSource.tx || playlistId != LeaderboardSdk.txDailyBoardId) {
+    return null;
+  }
+  return DailyCalendarCover(date: DateTime.now());
+}
+
 String _onlineArtworkCacheKey(
   MusicSource source,
   String playlistId,
@@ -1402,35 +1461,6 @@ String _onlineArtworkCacheKey(
 }) {
   return 'online:${kind.name}:${source.code}:$playlistId:'
       '${coverUrl?.trim() ?? ''}';
-}
-
-List<DownloadHistoryEntry> _onlinePlaylistQueue(
-  PlaylistInfo playlist, {
-  OnlineCollectionKind kind = OnlineCollectionKind.playlist,
-}) {
-  final queueId = 'online:${kind.name}:${playlist.source.code}:${playlist.id}';
-  final queue = <DownloadHistoryEntry>[];
-  for (final music in playlist.tracks) {
-    final entry = PlaylistTrack.fromMusicInfo(
-      music,
-    ).toQueueEntry(playlistId: queueId);
-    if (entry != null) queue.add(entry);
-  }
-  return queue;
-}
-
-DownloadHistoryEntry? _matchingQueueEntry(
-  Iterable<DownloadHistoryEntry> queue,
-  DownloadHistoryEntry selected,
-) {
-  for (final entry in queue) {
-    if (entry.id == selected.id ||
-        (entry.sourceCode == selected.sourceCode &&
-            entry.musicId == selected.musicId)) {
-      return entry;
-    }
-  }
-  return null;
 }
 
 Future<void> _expandOnlinePlaylistQueue({
@@ -1446,7 +1476,7 @@ Future<void> _expandOnlinePlaylistQueue({
       id: playlist.id,
       kind: kind,
     );
-    final fullQueue = _onlinePlaylistQueue(fullPlaylist, kind: kind);
+    final fullQueue = onlinePlaylistQueue(fullPlaylist, kind: kind);
     player.expandPlaylistQueue(
       expectedQueue: initialQueue,
       expandedQueue: fullQueue,
@@ -1493,5 +1523,64 @@ extension _FirstOrNull<T> on Iterable<T> {
   T? get firstOrNull {
     final iterator = this.iterator;
     return iterator.moveNext() ? iterator.current : null;
+  }
+}
+
+/// Inline notice on the NetEase daily list: anonymous requests answer a public
+/// pool, so the songs differ from the signed-in app until the user logs in.
+class _WyDailyLoginHint extends StatelessWidget {
+  const _WyDailyLoginHint({required this.onLogin, this.expired = false});
+
+  final VoidCallback onLogin;
+  final bool expired;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
+      borderRadius: const BorderRadius.all(Radius.circular(14)),
+      child: InkWell(
+        key: const ValueKey('wy-daily-login-hint'),
+        borderRadius: const BorderRadius.all(Radius.circular(14)),
+        onTap: onLogin,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
+          child: Row(
+            children: [
+              Icon(
+                expired
+                    ? Icons.error_outline_rounded
+                    : Icons.info_outline_rounded,
+                size: 17,
+                color: expired ? scheme.error : scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  expired
+                      ? '登录已失效：这里已退回公共推荐，请重新扫码'
+                      : '未登录：这是公共推荐，与网易云 App 的每日推荐不同步',
+                  maxLines: 2,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                expired ? '重新登录' : '去登录',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: expired ? scheme.error : scheme.primary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
