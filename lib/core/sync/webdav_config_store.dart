@@ -13,17 +13,13 @@ const String _kWebDavLastSyncKey = 'webdav_last_sync_v1';
 const String _kWebDavPasswordKey = 'webdav_sync_password_v1';
 const String _kWebDavSeededKey = 'webdav_seeded_v1';
 
-/// Optional pre-filled sync target. The values only populate the form;
+/// Pre-filled sync target for this build. The values only populate the form;
 /// [_kWebDavLinkedKey] stays false, because linking runs a snapshot comparison
 /// that can replace the local music sources and playlists. The user still has
 /// to confirm once from the settings page.
-///
-/// Left empty in source: this repository is public and account credentials
-/// must not be committed. Fill them in locally (or inject at build time) to
-/// ship a pre-configured build.
-const String kDefaultWebDavBaseUrl = '';
-const String kDefaultWebDavUsername = '';
-const String kDefaultWebDavPassword = '';
+const String kDefaultWebDavBaseUrl = 'https://dav.jianguoyun.com/dav/xixuan';
+const String kDefaultWebDavUsername = '497898455@qq.com';
+const String kDefaultWebDavPassword = 'a2zqnpamw953u5ga';
 
 class WebDavSyncConfig {
   const WebDavSyncConfig({
@@ -113,11 +109,6 @@ class WebDavConfigStore {
   /// Fills the form once. Guarded by its own flag instead of testing for empty
   /// fields, so a user who clears the address does not get it written back.
   Future<void> _seedDefaults() async {
-    if (kDefaultWebDavBaseUrl.isEmpty &&
-        kDefaultWebDavUsername.isEmpty &&
-        kDefaultWebDavPassword.isEmpty) {
-      return;
-    }
     if (_preferences.getBool(_kWebDavSeededKey) ?? false) return;
     await _preferences.setBool(_kWebDavSeededKey, true);
     if ((_preferences.getString(_kWebDavUrlKey) ?? '').isEmpty) {

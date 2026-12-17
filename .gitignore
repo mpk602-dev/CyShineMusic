@@ -62,6 +62,3 @@ CLAUDE.md
 # Gradle
 .gradle/
 **/.gradle/
-
-# Private paid music-source scripts are installed locally, never committed
-/assets/music_sources/*.js
